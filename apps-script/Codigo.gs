@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-30i';
+const VERSAO_SCRIPT = '2026-11-30j';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -1521,16 +1521,48 @@ const PAINEL_HTML = String.raw`<!DOCTYPE html>
   .hist b { color: #1f4e5f; }
   .ir { float: right; font-size: 11px; color: #1f4e5f; text-decoration: underline; cursor: pointer; margin-left: 6px; }
   .dica { color: #888; margin-top: 12px; line-height: 1.5; }
+  .tipos { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 7px; font-size: 12px; }
+  .tipos label { display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
+  .tipos label.todos { font-weight: bold; width: 100%; }
+  .tipos input { margin: 0; }
 </style></head>
 <body>
   <div class="topo">
     <input id="q" placeholder="Nº, plaqueta antiga ou descrição" autocomplete="off" autofocus>
+    <div class="tipos" id="tipos">
+      <label class="todos"><input type="checkbox" id="todos" checked> TODOS</label>
+      <label><input type="checkbox" data-tipo="Incorporação" checked> INCORPORAÇÃO</label>
+      <label><input type="checkbox" data-tipo="Desincorporação" checked> DESINCORPORAÇÃO</label>
+      <label><input type="checkbox" data-tipo="Alteração" checked> ALTERAÇÃO</label>
+      <label><input type="checkbox" data-tipo="Transferência" checked> TRANSFERÊNCIA</label>
+    </div>
     <div class="info"><span id="cont">Carregando…</span><a id="atu">Atualizar</a></div>
   </div>
   <div id="res"></div>
 <script>
   var D = null, lista = [], aberto = {}, t;
   var $ = function (id) { return document.getElementById(id); };
+  var caixas = [].slice.call(document.querySelectorAll('[data-tipo]'));
+  /** Tipos marcados; null = TODOS (mostra todos os bens, mesmo sem movimento). */
+  function tiposMarcados() {
+    var m = caixas.filter(function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-tipo'); });
+    return m.length === caixas.length ? null : m;
+  }
+  function movsDe(b) {
+    var h = D.mov[b._n] || [], tipos = tiposMarcados();
+    return tipos ? h.filter(function (m) { return tipos.indexOf(m.m) >= 0; }) : h;
+  }
+  // Guarda a escolha para a próxima vez que abrir o painel
+  try { var salvo = JSON.parse(localStorage.getItem('tiposPainel') || 'null'); if (salvo) caixas.forEach(function (c) { c.checked = salvo.indexOf(c.getAttribute('data-tipo')) >= 0; }); } catch (e) {}
+  function acertarTodos() {
+    var n = caixas.filter(function (c) { return c.checked; }).length;
+    $('todos').checked = n === caixas.length;
+    $('todos').indeterminate = n > 0 && n < caixas.length;
+    try { localStorage.setItem('tiposPainel', JSON.stringify(caixas.filter(function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-tipo'); }))); } catch (e) {}
+  }
+  $('todos').addEventListener('change', function () { caixas.forEach(function (c) { c.checked = $('todos').checked; }); acertarTodos(); filtrar(); });
+  caixas.forEach(function (c) { c.addEventListener('change', function () { acertarTodos(); filtrar(); }); });
+  acertarTodos();
   function semAcento(v) { return String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim(); }
   function chaveNum(v) { return String(v || '').trim().replace(/^0+(?=\d)/, '').toLowerCase(); }
   function esc(v) { return String(v || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -1555,13 +1587,22 @@ const PAINEL_HTML = String.raw`<!DOCTYPE html>
       return;
     }
     var exato = function (b) { return b._n === n || (b._a && b._a === n) ? 0 : 1; };
+    var tipos = tiposMarcados();
+    if (tipos && !tipos.length) {
+      lista = [];
+      $('res').innerHTML = '<div class="dica">Marque pelo menos um tipo de movimento (ou TODOS).</div>';
+      $('cont').textContent = '';
+      return;
+    }
     lista = D.bens.filter(function (b) { return b._n.indexOf(n) >= 0 || (b._a && b._a.indexOf(n) >= 0) || b._d.indexOf(q) >= 0; })
+      .filter(function (b) { return !tipos || movsDe(b).length; }) // só os bens que têm o movimento marcado
       .sort(function (x, y) { return exato(x) - exato(y); });
-    $('cont').textContent = lista.length ? lista.length + ' encontrado(s)' + (lista.length > 50 ? ' · mostrando 50' : '') : 'Nada encontrado';
+    $('cont').textContent = lista.length ? lista.length + ' encontrado(s)' + (lista.length > 50 ? ' · mostrando 50' : '')
+      : tipos ? 'Nenhum bem com ' + tipos.join(', ').toLowerCase() + ' para essa busca' : 'Nada encontrado';
     var um = lista.length === 1;
     $('res').innerHTML = lista.slice(0, 50).map(function (b, i) {
-      var h = D.mov[b._n] || [];
-      var abre = um || aberto[b.aba + b.l];
+      var h = movsDe(b);
+      var abre = um || !!tipos || aberto[b.aba + b.l]; // filtrando por tipo: já mostra os movimentos
       return '<div class="bem' + (b.st === 'DESINCORPORADO' ? ' des' : '') + '" data-i="' + i + '">' +
         '<span class="ir" data-aba="' + esc(b.aba) + '" data-l="' + b.l + '" data-n="' + esc(b.n) + '">ir para a linha</span>' +
         '<div class="n">Nº ' + esc(b.n) + (b.alt ? ' <span class="st">(plaqueta antiga ' + esc(b.alt) + ')</span>' : '') + '</div>' +
@@ -1570,7 +1611,7 @@ const PAINEL_HTML = String.raw`<!DOCTYPE html>
         (abre ? '<ul class="hist">' + (h.length ? h.map(function (m) {
           return '<li><span class="ir" data-aba="' + esc(m.aba) + '" data-l="' + m.l + '" data-n="' + esc(b.n) + '">ver</span>' +
             '<b>' + esc(m.m) + '</b> · ' + esc(m.dt) + '<br>' + esc(m.x) + '</li>';
-        }).join('') : '<li>Sem movimentos registrados</li>') + '</ul>' : '') +
+        }).join('') : '<li>' + (tipos ? 'Sem movimentos desse tipo' : 'Sem movimentos registrados') + '</li>') + '</ul>' : '') +
         '</div>';
     }).join('');
   }
@@ -1579,7 +1620,7 @@ const PAINEL_HTML = String.raw`<!DOCTYPE html>
     var ir = e.target.closest('.ir');
     if (ir) { google.script.run.irPara(ir.getAttribute('data-aba'), Number(ir.getAttribute('data-l')), ir.getAttribute('data-n')); return; }
     var c = e.target.closest('.bem');
-    if (!c || lista.length === 1) return;
+    if (!c || lista.length === 1 || tiposMarcados()) return;
     var b = lista[Number(c.getAttribute('data-i'))];
     aberto[b.aba + b.l] = !aberto[b.aba + b.l];
     filtrar();
