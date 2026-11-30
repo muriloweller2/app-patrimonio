@@ -197,3 +197,6 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   **últimos 4+ dígitos** (1 resultado = usa; vários = lista para tocar), avisa fixo na tela "já foi desincorporado em…" ou "não existe na planilha (não foi incorporado)".
   Transferir: leitura de bem que não pode entrar deixa o nº e o aviso no campo; câmera não reabre. Ajustes mostra "Versão do app" (`VERSAO_APP`, subir junto com CACHE).
   Testado em Node só a lógica (`resolverNumero`). **Aguardando teste real.**
+- 2026-11-30g (SW v34, só app): sugestões do nº ao digitar (`resolverNumero(d, n, final)`): **começa com 0** = nº completo → nada até o 3º dígito, depois lista
+  os que COMEÇAM assim, acha de vez com 6 dígitos; **começa com 1–9** = já no 1º dígito lista os que começam assim (sem zeros), com 4+ acha exato (1733=001733)
+  ou os que TERMINAM assim. Lista mostra até 6 + total. Transferir: "x" no nº e no motivo (`botoesLimpar`); nº lido pela câmera fica no campo com o cartão do bem.

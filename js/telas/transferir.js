@@ -6,7 +6,7 @@ import { lerDados, chaveNum } from '../dados.js';
 import { mostrarNumero } from '../numero.js';
 import { registrar, recarregarDados, estado } from '../sync.js';
 import { locais } from '../cadastros.js';
-import { esc, normalizar, toast, botaoX } from '../ui.js';
+import { esc, normalizar, toast, botaoX, botoesLimpar } from '../ui.js';
 import { escolherBem } from '../componentes.js';
 import { lerCodigo, lidoPorTexto } from '../leitor.js';
 import { campoDataHtml, ligarCampoData } from '../calendario.js';
@@ -49,6 +49,7 @@ export async function render(el) {
   const $ = (id) => el.querySelector('#' + id);
   const campo = (id) => el.querySelector(`[data-campo="${id}"]`);
   const data = ligarCampoData($('data'));
+  botoesLimpar(el, icone); // "x" para apagar o nº e o motivo
   let destino = null;
   const itens = []; // bens adicionados
 
@@ -88,19 +89,27 @@ export async function render(el) {
   }
   $('numero').addEventListener('input', () => conferir());
 
-  /** Confere o nº e põe na lista. Se não der (desincorporado, não existe, vários com o mesmo final), o aviso fica na tela. */
-  async function adicionar(numero) {
+  /** Põe o nº no campo (mostra o "x" e o aviso). */
+  function porNoCampo(n) {
+    $('numero').value = n;
+    $('numero').dispatchEvent(new Event('input'));
+  }
+
+  /**
+   * Confere o nº e põe na lista. Se não der (desincorporado, não existe, vários com o mesmo final), o aviso fica na tela.
+   * manter = deixa o nº no campo depois de adicionar (leitura da plaqueta: mostra o que a câmera viu).
+   */
+  async function adicionar(numero, manter = false) {
     const n = String(numero || '').trim();
     if (!n) return false;
-    $('numero').value = n;
+    porNoCampo(n);
     const { sit } = await conferir(true);
     if (!sit || sit.tipo === 'desincorporado') { navigator.vibrate?.([80, 60, 80]); return false; }
     const b = sit.bem;
     if (itens.some((x) => chaveNum(x.patrimonio) === chaveNum(b.patrimonio))) { toast(`Nº ${b.patrimonio} já está na lista`, 'aviso'); return false; }
     itens.push(b);
     campo('bens').classList.remove('invalido');
-    $('numero').value = '';
-    $('aviso').hidden = true;
+    if (!manter) porNoCampo(''); // leitura: o nº e o cartão do bem continuam na tela
     desenhar();
     toast(`${sit.comoAlt ? `Plaqueta antiga → nº ${b.patrimonio}: ` : ''}${b.descricao} adicionado`, mesmoSetor(b) ? 'aviso' : 'ok');
     return true;
@@ -114,7 +123,7 @@ export async function render(el) {
     try { n = await lerCodigo(`Bens para transferir (${itens.length})`); } catch (e) { return toast(e.message, 'erro'); }
     if (!n) return;
     if (lidoPorTexto()) toast(`Lido pelo número impresso: ${n}. Confira!`, 'aviso');
-    await adicionar(n);
+    await adicionar(n, true);
   };
   // Lupa: busca pelo nome
   $('buscar').onclick = async () => {

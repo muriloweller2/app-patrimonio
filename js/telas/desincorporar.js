@@ -71,6 +71,7 @@ export async function render(el) {
       const n = await lerCodigo('Nº do bem a desincorporar');
       if (!n) return;
       $('patrimonio').value = n;
+      $('patrimonio').dispatchEvent(new Event('input')); // mostra o "x"
       await conferir(true); // erro (desincorporado/não existe) fica fixo na tela
       toast(lidoPorTexto() ? `Lido pelo número impresso: ${n}. Confira!` : `Lido: ${n}`, 'ok');
     } catch (e) { toast(e.message, 'erro'); }
