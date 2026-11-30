@@ -90,6 +90,7 @@ export async function enviar(manual = false, ids = null) {
   if (!redeLiberada(manual)) return avisar();
   enviando = true;
   let versaoAntiga = false;
+  const res = { enviados: 0, recusados: 0 };
   avisar();
   try {
     const fila = (await db.todos('fila')).filter((o) => o.estado !== 'erro' && (!ids || ids.includes(o.id))).sort((a, b) => a.criado - b.criado);
@@ -99,13 +100,13 @@ export async function enviar(manual = false, ids = null) {
       const r = await chamar('lote', { ops });
       if (!r.ok) throw new Error(r.erro);
       if (!r.versao) versaoAntiga = true;
-      for (const res of r.resultados) {
-        const op = pacote.find((o) => o.id === res.id);
+      for (const r1 of r.resultados) {
+        const op = pacote.find((o) => o.id === r1.id);
         if (!op) continue;
-        if (res.ok) await db.apagar('fila', op.id);
-        else await db.gravar('fila', { ...op, estado: 'erro', erro: res.erro });
+        if (r1.ok) { await db.apagar('fila', op.id); res.enviados++; }
+        else { await db.gravar('fila', { ...op, estado: 'erro', erro: r1.erro }); res.recusados++; }
       }
-      avisar();
+      avisar(); // a tela de Pendências tira na hora o que já chegou na planilha
     }
     await baixarDados();
     ultimoErro = versaoAntiga ? SCRIPT_ANTIGO : null;
@@ -115,6 +116,7 @@ export async function enviar(manual = false, ids = null) {
     enviando = false;
     avisar();
   }
+  return res;
 }
 
 export async function estado() {
@@ -172,7 +174,7 @@ export async function enviarMarcados(ids) {
     const op = await db.ler('fila', id);
     if (op?.estado === 'erro') await db.gravar('fila', { ...op, estado: 'pendente', erro: null });
   }
-  await enviar(true, ids);
+  return enviar(true, ids);
 }
 
 /** Tamanho (aprox., em caracteres base64) dos arquivos de uma operação. */

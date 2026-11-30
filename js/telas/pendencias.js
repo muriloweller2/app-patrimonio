@@ -39,10 +39,14 @@ const dataBr = (iso) => iso.split('-').reverse().join('/');
 
 // Itens que a pessoa DESMARCOU (o resto vem marcado). Fica guardado enquanto o app está aberto.
 const desmarcados = new Set();
+// Várias atualizações podem chegar juntas (envio em andamento): só a mais nova desenha a tela
+let geracao = 0;
 
 export async function render(el) {
+  const minha = ++geracao;
   const fila = (await db.todos('fila')).sort((a, b) => a.criado - b.criado);
   const st = await estado();
+  if (minha !== geracao) return;
 
   // Seções por dia em que foi feito no celular (mais antigo primeiro = o que ficou esquecido aparece em cima)
   const dias = [];
@@ -134,8 +138,10 @@ export async function render(el) {
   el.querySelector('#enviar')?.addEventListener('click', async () => {
     const ids = marcados().map((o) => o.id);
     if (!ids.length || !liberado()) return;
-    await enviarMarcados(ids);
-    render(el);
+    const r = await enviarMarcados(ids);
+    if (r?.enviados) toast(`${r.enviados} item(ns) enviado(s) para a planilha ✓${r.recusados ? ` · ${r.recusados} recusado(s)` : ''}`, r.recusados ? 'aviso' : 'ok');
+    else if (r?.recusados) toast(`${r.recusados} item(ns) recusado(s) pela planilha`, 'erro');
+    if (el.isConnected) render(el);
   });
   el.querySelector('#todos')?.addEventListener('click', async () => { if (!liberado()) return; await tentarTodos(); render(el); });
   el.querySelectorAll('[data-tentar]').forEach((b) => (b.onclick = async () => { if (!liberado()) return; await tentarDeNovo(b.dataset.tentar); render(el); }));

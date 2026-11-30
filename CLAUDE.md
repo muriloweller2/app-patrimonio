@@ -207,3 +207,5 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   `baixarDados` guarda a planilha pura em kv `base` → cancelar refaz a cópia local sem internet (base + fila restante). Só sintaxe verificada. **Aguardando teste real.**
 
 - 2026-11-30j: Pendências com caixas de seleção (todos/dia/item; marcar puxa itens anteriores do mesmo nº, desmarcar solta os posteriores); envia só os marcados (enviarMarcados/enviar(manual, ids)). Tentar de novo envia só o item. SW v37.
+
+- 2026-11-30k: Pendências atualiza em tempo real durante o envio (app.js renderiza mesmo com enviando=true; render com contador de geração evita tela velha). enviar() retorna {enviados, recusados} e Pendências mostra toast. v38.

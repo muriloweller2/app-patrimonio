@@ -63,8 +63,8 @@ async function atualizarStatus() {
   el.textContent = txt;
   el.className = `rede ${classe}`;
   el.href = '#/pendencias';
-  // Tela de pendências se atualiza sozinha
-  if (rotaAtual === 'pendencias' && !s.enviando) pendencias.render(tela);
+  // Tela de pendências se atualiza sozinha (também durante o envio: o que já chegou na planilha sai na hora)
+  if (rotaAtual === 'pendencias') pendencias.render(tela);
 }
 
 window.addEventListener('hashchange', navegar);

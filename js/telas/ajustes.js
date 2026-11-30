@@ -5,7 +5,7 @@ import { recarregarDados } from '../sync.js';
 import { esc, toast, botoesLimpar } from '../ui.js';
 
 export const titulo = 'Ajustes';
-export const VERSAO_APP = 'v37 (30/11)'; // subir junto com o CACHE do sw.js
+export const VERSAO_APP = 'v38 (30/11)'; // subir junto com o CACHE do sw.js
 
 export function render(el) {
   const cfg = lerConfig();
