@@ -193,3 +193,7 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   + até 4 fotos (cache do celular ou Drive) → `navigator.share` (toque no botão garante o gesto exigido) ou copiar texto. Histórico: ação nova `historico`
   no Apps Script (`historicoDe`, extraída da Consulta; sem lock) + pendentes da fila; sem internet mostra só os pendentes.
   Só sintaxe/imports verificados. **Aguardando teste real.**
+- 2026-11-30f (SW v33, só app): `js/numero.js` = conferência do nº **ao digitar e ao ler** (Transferir e Desincorporar): acha pelo nº inteiro ou pelos
+  **últimos 4+ dígitos** (1 resultado = usa; vários = lista para tocar), avisa fixo na tela "já foi desincorporado em…" ou "não existe na planilha (não foi incorporado)".
+  Transferir: leitura de bem que não pode entrar deixa o nº e o aviso no campo; câmera não reabre. Ajustes mostra "Versão do app" (`VERSAO_APP`, subir junto com CACHE).
+  Testado em Node só a lógica (`resolverNumero`). **Aguardando teste real.**

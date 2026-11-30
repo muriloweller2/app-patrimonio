@@ -5,6 +5,7 @@ import { recarregarDados } from '../sync.js';
 import { esc, toast, botoesLimpar } from '../ui.js';
 
 export const titulo = 'Ajustes';
+export const VERSAO_APP = 'v33 (30/11)'; // subir junto com o CACHE do sw.js
 
 export function render(el) {
   const cfg = lerConfig();
@@ -47,6 +48,7 @@ export function render(el) {
         O envio é sempre pelo botão Enviar em Pendências. Com "Só no Wi-Fi", o app pede confirmação antes de enviar pelos dados móveis e não baixa a planilha sozinho fora do Wi-Fi.</small>
       </div>
     </div>
+    <p class="sub" style="text-align:center">Versão do app: ${VERSAO_APP}</p>
   `;
 
   const $ = (id) => el.querySelector('#' + id);

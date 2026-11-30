@@ -1,9 +1,10 @@
 // Desincorporar: nº do bem + motivo + fotos e termo assinado. O bem sai da aba Bens e vai para Desincorporações,
 // e o Apps Script junta tudo dele numa pasta do Drive ("Patrimônio - Desincorporados / 001733 - DESCRIÇÃO").
 import { icone } from '../icones.js';
-import { lerDados, situacaoNumero } from '../dados.js';
+import { lerDados } from '../dados.js';
+import { mostrarNumero } from '../numero.js';
 import { registrar, recarregarDados, estado } from '../sync.js';
-import { esc, toast, botoesLimpar } from '../ui.js';
+import { toast, botoesLimpar } from '../ui.js';
 import { escolherBem } from '../componentes.js';
 import { lerCodigo, lidoPorTexto } from '../leitor.js';
 import { anexosHtml, ligarAnexos } from '../anexos.js';
@@ -26,8 +27,7 @@ export async function render(el) {
           <button type="button" class="botao botao--sec botao--icone" data-buscar aria-label="Buscar pelo nome">${icone('busca')}</button>
           <button type="button" class="botao botao--sec botao--icone" data-ler aria-label="Ler código de barras">${icone('codigo')}</button>
         </div>
-        <div id="aviso" class="aviso-campo" hidden></div>
-        <div id="achado" class="bem-achado" hidden></div>
+        <div id="aviso" class="aviso-numero" hidden></div>
       </div>
       <div class="campo" data-campo="motivo">
         <label for="motivo">Motivo <span class="obrig">*</span></label>
@@ -48,36 +48,14 @@ export async function render(el) {
   const valor = (id) => $(id).value.trim();
   let alvo = null; // { tipo, bem } da situação do nº digitado
 
-  /** Mostra o que é o nº digitado: bem ativo (cartão), já desincorporado (erro) ou não encontrado. `final` = mostra "não encontrado" mesmo com nº curto. */
+  /** Mostra na hora o que é o nº (inteiro ou só os últimos 4+ dígitos): bem achado, já desincorporado ou não incorporado. */
   async function conferir(final = false) {
-    const n = valor('patrimonio');
-    const aviso = $('aviso'), achado = $('achado');
-    alvo = n ? situacaoNumero(await lerDados(), n) : null;
-    aviso.hidden = true; achado.hidden = true;
-    if (!n) return;
-    if (alvo?.tipo === 'desincorporado') {
-      const b = alvo.bem || alvo.registro;
-      const quando = alvo.registro?.data || b.desincorporadoEm || b.atualizadoEm?.slice(0, 10) || '';
-      aviso.className = 'aviso-campo aviso-campo--erro';
-      aviso.innerHTML = `${icone('alerta')}<span>Já foi desincorporado${quando ? ` em ${esc(quando)}` : ''}: <b>${esc(b.descricao || '')}</b>${b.motivo ? ` · ${esc(b.motivo)}` : ''}</span>`;
-      aviso.hidden = false;
-      return;
-    }
-    if (alvo?.bem) {
-      const b = alvo.bem;
-      achado.innerHTML = `
-        ${alvo.comoAlt ? `<small>Nº alternativo do bem nº <b>${esc(b.patrimonio)}</b></small>` : ''}
-        <strong>${esc(b.descricao)}</strong>
-        <span>${icone('local')} ${esc(b.localizacao || 'Sem setor')}</span>
-        <small>${esc([b.grupo, b.subgrupo, b.marca, b.modelo].filter(Boolean).join(' · '))}</small>`;
-      achado.hidden = false;
-      return;
-    }
-    // Não achou: só avisa quando o nº parece completo (6 dígitos), para não piscar enquanto digita
-    if (!final && n.replace(/\D/g, '').length < 6) return;
-    aviso.className = 'aviso-campo aviso-campo--erro';
-    aviso.innerHTML = `${icone('alerta')}<span>Nº ${esc(n)} não encontrado na planilha. Toque na lupa para buscar pelo nome.</span>`;
-    aviso.hidden = false;
+    const r = mostrarNumero($('aviso'), await lerDados(), valor('patrimonio'), { final, aoEscolher: escolherNum });
+    alvo = r.sit;
+  }
+  function escolherNum(n) {
+    $('patrimonio').value = n;
+    $('patrimonio').dispatchEvent(new Event('input'));
   }
 
   $('patrimonio').addEventListener('input', () => { campo('patrimonio').classList.remove('invalido'); conferir(); });
@@ -86,16 +64,14 @@ export async function render(el) {
   // Lupa: busca o bem pelo nome (ou setor, marca, modelo)
   el.querySelector('[data-buscar]').onclick = async () => {
     const b = await escolherBem((await lerDados()).bens, 'Qual bem desincorporar?');
-    if (!b) return;
-    $('patrimonio').value = b.patrimonio;
-    $('patrimonio').dispatchEvent(new Event('input'));
+    if (b) escolherNum(b.patrimonio);
   };
   el.querySelector('[data-ler]').onclick = async () => {
     try {
       const n = await lerCodigo('Nº do bem a desincorporar');
       if (!n) return;
       $('patrimonio').value = n;
-      $('patrimonio').dispatchEvent(new Event('input'));
+      await conferir(true); // erro (desincorporado/não existe) fica fixo na tela
       toast(lidoPorTexto() ? `Lido pelo número impresso: ${n}. Confira!` : `Lido: ${n}`, 'ok');
     } catch (e) { toast(e.message, 'erro'); }
   };
@@ -118,7 +94,7 @@ export async function render(el) {
     const bem = alvo?.bem;
     if (!bem) {
       $('patrimonio').scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return toast('Esse nº não está na planilha', 'erro');
+      return toast('Esse nº não existe na planilha (não foi incorporado)', 'erro');
     }
     const { patrimonio, descricao } = bem; // leu a plaqueta antiga → usa o nº do bem
     const semTermo = !anexos.qtdDocs ? '\n\nAtenção: nenhum termo foi escaneado.' : '';

@@ -2,7 +2,8 @@
 // Cada bem vira uma linha na aba Transferências e muda de Localização na aba Bens.
 import { icone } from '../icones.js';
 import { db } from '../db.js';
-import { lerDados, situacaoNumero, chaveNum } from '../dados.js';
+import { lerDados, chaveNum } from '../dados.js';
+import { mostrarNumero } from '../numero.js';
 import { registrar, recarregarDados, estado } from '../sync.js';
 import { locais } from '../cadastros.js';
 import { esc, normalizar, toast, botaoX } from '../ui.js';
@@ -38,6 +39,7 @@ export async function render(el) {
           <button type="button" class="botao botao--sec botao--icone" id="buscar" aria-label="Buscar pelo nome">${icone('busca')}</button>
           <button type="button" class="botao botao--sec botao--icone" id="ler" aria-label="Ler código de barras">${icone('codigo')}</button>
         </div>
+        <div id="aviso" class="aviso-numero" hidden></div>
         <ul class="transf" id="lista"></ul>
       </div>
       <button class="botao botao--bloco botao--alterar botao--grande" type="submit" id="salvar"></button>
@@ -80,28 +82,33 @@ export async function render(el) {
     $('salvar').innerHTML = `${icone('transferir')} ${n ? `Transferir ${n} bem${n > 1 ? 'ns' : ''}` : 'Transferir'}`;
   }
 
-  /** Confere o nº e põe na lista. Devolve true se adicionou. */
+  /** Mostra na caixa abaixo do campo o que é o nº (inteiro ou últimos 4+ dígitos). */
+  async function conferir(final = false) {
+    return mostrarNumero($('aviso'), await lerDados(), $('numero').value, { final, aoEscolher: (n) => adicionar(n) });
+  }
+  $('numero').addEventListener('input', () => conferir());
+
+  /** Confere o nº e põe na lista. Se não der (desincorporado, não existe, vários com o mesmo final), o aviso fica na tela. */
   async function adicionar(numero) {
     const n = String(numero || '').trim();
     if (!n) return false;
-    const s = situacaoNumero(await lerDados(), n);
-    if (!s) { toast(`Nº ${n} não encontrado nos bens`, 'erro'); return false; }
-    if (s.tipo === 'desincorporado') {
-      toast(`Nº ${n} foi desincorporado${s.registro?.data ? ` em ${s.registro.data}` : ''}: não pode ser transferido`, 'erro');
-      return false;
-    }
-    const b = s.bem;
+    $('numero').value = n;
+    const { sit } = await conferir(true);
+    if (!sit || sit.tipo === 'desincorporado') { navigator.vibrate?.([80, 60, 80]); return false; }
+    const b = sit.bem;
     if (itens.some((x) => chaveNum(x.patrimonio) === chaveNum(b.patrimonio))) { toast(`Nº ${b.patrimonio} já está na lista`, 'aviso'); return false; }
     itens.push(b);
     campo('bens').classList.remove('invalido');
+    $('numero').value = '';
+    $('aviso').hidden = true;
     desenhar();
-    toast(`${s.comoAlt ? `Plaqueta antiga → nº ${b.patrimonio}: ` : ''}${b.descricao} adicionado`, mesmoSetor(b) ? 'aviso' : 'ok');
+    toast(`${sit.comoAlt ? `Plaqueta antiga → nº ${b.patrimonio}: ` : ''}${b.descricao} adicionado`, mesmoSetor(b) ? 'aviso' : 'ok');
     return true;
   }
 
-  $('add').onclick = async () => { if (await adicionar($('numero').value)) $('numero').value = ''; $('numero').focus(); };
+  $('add').onclick = async () => { await adicionar($('numero').value); };
   $('numero').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('add').click(); } });
-  // Câmera: uma leitura por toque (reabrir sozinha relia a mesma plaqueta e avisava "já está na lista" sem parar)
+  // Câmera: uma leitura por toque. Se o bem não puder entrar, a câmera NÃO reabre: o aviso fica na tela e é preciso tocar de novo.
   $('ler').onclick = async () => {
     let n;
     try { n = await lerCodigo(`Bens para transferir (${itens.length})`); } catch (e) { return toast(e.message, 'erro'); }

@@ -590,3 +590,28 @@ dialog.editor:not([open]) { display: none; }
 .hist--alt { border-left-color: var(--cor-alterar); }
 .hist--transf { border-left-color: var(--cor-transferir); }
 .hist--des { border-left-color: var(--cor-desincorporar); }
+
+/* Conferência do nº ao digitar/ler (js/numero.js) */
+.aviso-numero {
+  display: flex; gap: 10px; align-items: flex-start; margin-top: 8px;
+  padding: 10px 12px; border-radius: 12px; font-size: 14px; border: 1px solid var(--borda);
+}
+.aviso-numero[hidden] { display: none; }
+.aviso-numero > .ico { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+.aviso-numero > div { display: grid; gap: 3px; min-width: 0; }
+.aviso-numero strong { font-size: 15px; overflow-wrap: anywhere; }
+.aviso-numero span { display: flex; align-items: center; gap: 6px; }
+.aviso-numero span .ico { width: 16px; height: 16px; }
+.aviso-numero small { color: var(--texto-suave); }
+.aviso-numero--ok { background: color-mix(in srgb, var(--cor-destaque) 10%, var(--superficie)); }
+.aviso-numero--ok > .ico { color: var(--cor-destaque); }
+.aviso-numero--erro { background: color-mix(in srgb, var(--cor-desincorporar) 14%, var(--superficie)); border-color: var(--cor-desincorporar); }
+.aviso-numero--erro > .ico { color: var(--cor-desincorporar); }
+.aviso-numero--lista { display: grid; gap: 6px; }
+.aviso-numero--lista p { margin: 0; }
+.aviso-numero__op {
+  text-align: left; padding: 10px 12px; min-height: 44px; border-radius: 10px;
+  border: 1px solid var(--borda); background: var(--superficie); color: inherit; font: inherit;
+}
+.aviso-numero__op--des { opacity: .75; }
+.aviso-numero__op--des em { color: var(--cor-desincorporar); font-style: normal; font-weight: 600; }
