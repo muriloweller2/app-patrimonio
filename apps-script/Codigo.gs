@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-30g';
+const VERSAO_SCRIPT = '2026-11-30h';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -102,6 +102,7 @@ function processar(req) {
     migrarDesincorporados();
     migrarDesPorSetor();
     migrarSemHora();
+    migrarBusca();
     if (req.action === 'arrumar') { arrumarPendente(); return { ok: true, versao: VERSAO_SCRIPT }; }
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
@@ -128,6 +129,7 @@ function arrumarPendente() {
     if (pend === 'des') organizarDesincorporados(planilha());
     atualizarVisoes(planilha());
     [ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF].forEach(n => ajustarLarguras(aba(n)));
+    [ABAS.INC, ABAS.ALT, ABAS.TRANSF].forEach(n => aplicarBusca(aba(n))); // linha nova aparece mesmo fora da busca
   } catch (err) { /* tenta de novo no próximo envio */ return; }
   props.deleteProperty('ARRUMAR');
 }
@@ -513,9 +515,24 @@ function jaProcessado(nome, id) {
 /** Acrescenta um registro (Incorporações/Alterações/Desincorporações) com data formatada e checkbox. */
 function registrar(nome, linha) {
   const sh = aba(nome);
-  sh.appendRow(linha.map(fixo));
-  const r = sh.getLastRow();
   const cab = CABECALHOS[nome];
+  let r;
+  if (MAIS_RECENTE_EM_CIMA.includes(nome)) {
+    // Mais recente em cima (linha 3, logo abaixo do "Buscar:"); data escolhida no passado entra no lugar dela
+    const iData = cab.indexOf('Data'), ult = sh.getLastRow();
+    const chave = chaveData(linha[iData]);
+    const datas = ult >= 3 ? sh.getRange(3, iData + 1, ult - 2, 1).getDisplayValues().map(x => chaveData(x[0])) : [];
+    let k = datas.findIndex(d => d <= chave);
+    if (k < 0) k = datas.length;
+    r = 3 + k;
+    if (r <= ult) sh.insertRowBefore(r);
+    else if (sh.getMaxRows() < r) sh.insertRowsAfter(sh.getMaxRows(), r - sh.getMaxRows());
+    sh.getRange(r, 1, 1, sh.getMaxColumns()).clear().clearDataValidations(); // não herda o amarelo do "Buscar:"
+    sh.getRange(r, 1, 1, linha.length).setValues([linha.map(fixo)]);
+  } else {
+    sh.appendRow(linha.map(fixo));
+    r = sh.getLastRow();
+  }
   sh.getRange(r, cab.indexOf('Data') + 1).setNumberFormat('dd/mm/yyyy');
   sh.getRange(r, cab.indexOf(LANCADO) + 1).insertCheckboxes();
   // Em Alterações, o rótulo do link vem da coluna Campo (Foto ou Documentos)
@@ -691,8 +708,10 @@ function organizarPorSetor(sh, cab, dados, o) {
     linhas.push(vazio());
   });
 
+  const busca = sh.getRange(CELULA_BUSCA[sh.getName()] || 'D2').getDisplayValue(); // mantém o que estava digitado
   // Limpa da linha 2 para baixo (cores, caixinhas e listas antigas) e escreve tudo de uma vez
   const fim = Math.max(sh.getLastRow(), 3);
+  sh.showRows(1, sh.getMaxRows()); // a busca é refeita no fim
   sh.getRange(2, 1, fim - 1, sh.getMaxColumns()).clear().clearDataValidations();
   const precisa = 2 + linhas.length;
   if (sh.getMaxRows() < precisa) sh.insertRowsAfter(sh.getMaxRows(), precisa - sh.getMaxRows());
@@ -720,11 +739,13 @@ function organizarPorSetor(sh, cab, dados, o) {
   sh.getRange('A2').setValue('Ordenar por:').setFontWeight('bold');
   sh.getRange('B2').setValue(ordem).setFontWeight('bold').setBackground('#fff3c4')
     .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(Object.keys(ORDENS_BENS), true).setAllowInvalid(false).build());
-  sh.getRange('C2').setValue(o.dica).setFontColor('#888888');
+  sh.getRange('C2').setValue('Buscar:').setFontWeight('bold').setHorizontalAlignment('right');
+  estiloBusca(sh.getRange('D2')).setValue(busca);
   sh.setFrozenRows(2);
 
   if (cab.indexOf('ID') >= 0) sh.hideColumns(cab.indexOf('ID') + 1);
   ajustarLarguras(sh); // o nome do setor (coluna A) passa por cima das colunas vizinhas
+  aplicarBusca(sh);
 }
 
 function organizarBensMenu() {
@@ -865,7 +886,7 @@ function ajustarLarguras(sh, linhaCab) {
   const cab = sh.getRange(linhaCab, 1, 1, n).getDisplayValues()[0];
   const ultima = sh.getLastRow();
   const dados = ultima > linhaCab ? sh.getRange(linhaCab + 1, 1, ultima - linhaCab, n).getDisplayValues()
-    .filter(r => r[0] !== 'Ordenar por:' && r.slice(1).some(v => v !== '')) : [];
+    .filter(r => r[0] !== 'Ordenar por:' && r[0] !== 'Buscar:' && r.slice(1).some(v => v !== '')) : [];
   const px = (t) => Math.ceil(String(t).length * 7.2) + 12;
   cab.forEach((c, i) => {
     if (sh.isColumnHiddenByUser(i + 1)) return;
@@ -878,6 +899,10 @@ function ajustarLarguras(sh, linhaCab) {
     sh.getRange(1, i + 1, sh.getMaxRows(), 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
   });
   sh.getRange(linhaCab, 1, 1, n).setWrap(true).setVerticalAlignment('middle'); // cabeçalho em 2-3 linhas
+  // Linha do "Ordenar por"/"Buscar:": as dicas passam por cima das colunas vizinhas (não cortam)
+  if (linhaCab === 1 && ['Ordenar por:', 'Buscar:'].includes(sh.getRange('A2').getDisplayValue())) {
+    sh.getRange(2, 1, 1, sh.getMaxColumns()).setWrapStrategy(SpreadsheetApp.WrapStrategy.OVERFLOW);
+  }
 }
 
 /**
@@ -1021,6 +1046,7 @@ function onOpen() {
     .addItem('Atualizar Consulta e Por Setor', 'atualizarVisoesMenu')
     .addItem('Organizar Bens e Desincorporações por setor', 'organizarBensMenu')
     .addItem('Mostrar abas de cadastro', 'mostrarCadastros')
+    .addItem('Esconder abas de cadastro', 'esconderCadastrosMenu')
     .addItem('Mostrar token do app', 'mostrarToken')
     .addToUi();
 }
@@ -1036,19 +1062,21 @@ function configurarPlanilha() {
   migrarDesincorporados();
   migrarDesPorSetor();
   migrarSemHora();
+  migrarBusca();
 
   Object.keys(CABECALHOS).forEach(nome => {
     const cab = CABECALHOS[nome];
     const sh = ss.getSheetByName(nome) || ss.insertSheet(nome);
     sh.getRange(1, 1, 1, cab.length).setValues([cab])
       .setFontWeight('bold').setBackground('#1f4e5f').setFontColor('#ffffff');
-    if (nome !== ABAS.BENS && nome !== ABAS.DES) sh.setFrozenRows(1); // essas duas têm a linha "Ordenar por" (2 fixas)
+    if (!CELULA_BUSCA[nome]) sh.setFrozenRows(1); // essas duas têm a linha "Ordenar por" (2 fixas)
     // Textos que não podem virar número (zeros à esquerda): nº patrimônio e códigos
     const colsTexto = cab.map((c, i) => (/^(Nº|Cód|Código|ID)/.test(c) ? i + 1 : 0)).filter(Boolean);
     colsTexto.forEach(c => sh.getRange(2, c, sh.getMaxRows() - 1, 1).setNumberFormat('@'));
     if (cab.indexOf('Data') >= 0) sh.getRange(2, cab.indexOf('Data') + 1, sh.getMaxRows() - 1, 1).setNumberFormat('dd/mm/yyyy');
     if (cab.indexOf('ID') >= 0) sh.hideColumns(cab.indexOf('ID') + 1);
   });
+  MAIS_RECENTE_EM_CIMA.forEach(n => prepararBusca(ss.getSheetByName(n)));
   Object.keys(CABECALHOS).forEach(nome => ajustarLarguras(ss.getSheetByName(nome)));
 
   configurarConsulta(ss);
@@ -1126,6 +1154,7 @@ function onEdit(e) {
   const nome = e.range.getSheet().getName();
   if (nome === ABAS.BENS && e.range.getA1Notation() === 'B2') return organizarBens(e.source);
   if (nome === ABAS.DES && e.range.getA1Notation() === 'B2') return organizarDesincorporados(e.source);
+  if (CELULA_BUSCA[nome] === e.range.getA1Notation()) return aplicarBusca(e.range.getSheet());
   if (e.range.getA1Notation() !== 'B1') return;
   if (nome === ABAS.CONSULTA) preencherConsulta(e.source);
   if (nome === ABAS.SETOR) preencherPorSetor(e.source);
@@ -1143,6 +1172,123 @@ function atualizarVisoesMenu() {
 function mostrarCadastros() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   [ABAS.GRUPOS, ABAS.SUBGRUPOS, ABAS.LOCAIS, ABAS.SITUACOES].forEach(n => ss.getSheetByName(n).showSheet());
+}
+
+const ABAS_CADASTRO = [ABAS.GRUPOS, ABAS.SUBGRUPOS, ABAS.LOCAIS, ABAS.SITUACOES];
+
+function esconderCadastrosMenu() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  // Não dá para esconder a aba que está aberta: vai para a Consulta antes
+  if (ABAS_CADASTRO.includes(ss.getActiveSheet().getName())) ss.setActiveSheet(ss.getSheetByName(ABAS.CONSULTA) || ss.getSheets()[0]);
+  esconderCadastros(ss);
+}
+
+/** Grupos, Subgrupos, Localizações e Situações: o app mexe nelas, não precisam ficar à vista. */
+function esconderCadastros(ss) {
+  ABAS_CADASTRO.forEach(n => {
+    const sh = ss.getSheetByName(n);
+    try { if (sh) sh.hideSheet(); } catch (err) { /* aba aberta na tela de alguém: fica para a próxima */ }
+  });
+}
+
+// ───────────────────────── Busca nas abas (Bens, Desincorporações, Incorporações, Alterações, Transferências) ─────────────────────────
+
+/** Onde se digita a busca em cada aba. Em Bens/Desincorporações a linha 2 também tem o "Ordenar por". */
+const CELULA_BUSCA = { [ABAS.BENS]: 'D2', [ABAS.DES]: 'D2', [ABAS.INC]: 'B2', [ABAS.ALT]: 'B2', [ABAS.TRANSF]: 'B2' };
+/** Abas de registro: o mais recente fica em cima (logo abaixo da busca). */
+const MAIS_RECENTE_EM_CIMA = [ABAS.INC, ABAS.ALT, ABAS.TRANSF];
+
+const semAcento = (v) => texto(v).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+/** "30/11/2026" → "20261130" (dá para comparar como texto); outro valor → "". */
+const chaveData = (v) => { const m = texto(v).replace(/^'/, '').match(/^(\d{2})\/(\d{2})\/(\d{4})/); return m ? m[3] + m[2] + m[1] : ''; };
+
+function estiloBusca(r) {
+  return r.setBackground('#fff3c4').setFontWeight('bold').setNumberFormat('@')
+    .setBorder(true, true, true, true, false, false, '#c9a400', SpreadsheetApp.BorderStyle.SOLID);
+}
+
+/** Incorporações/Alterações/Transferências: linha 2 = "Buscar:" + caixa amarela (insere a linha se ainda não existe). */
+function prepararBusca(sh) {
+  if (!sh) return;
+  if (sh.getRange('A2').getDisplayValue() !== 'Buscar:') {
+    sh.insertRowAfter(1);
+    sh.getRange(2, 1, 1, sh.getMaxColumns()).clear().clearDataValidations();
+  }
+  sh.getRange('A2').setValue('Buscar:').setFontWeight('bold');
+  estiloBusca(sh.getRange('B2'));
+  sh.setFrozenRows(2);
+  aplicarBusca(sh);
+}
+
+/** Põe o mais recente em cima (pela coluna Data; no mesmo dia, o lançado por último primeiro). */
+function ordenarRecentes(sh) {
+  if (!sh || sh.getLastRow() < 4) return;
+  const iData = CABECALHOS[sh.getName()].indexOf('Data');
+  const n = sh.getLastRow() - 2, L = sh.getLastColumn();
+  const datas = sh.getRange(3, iData + 1, n, 1).getDisplayValues();
+  sh.insertColumnAfter(L); // coluna de apoio só para ordenar
+  sh.getRange(3, L + 1, n, 1).setValues(datas.map((d, i) => [Number(chaveData(d[0]) || 0) * 1e6 + i]));
+  sh.getRange(3, 1, n, L + 1).sort({ column: L + 1, ascending: false });
+  sh.deleteColumn(L + 1);
+}
+
+/**
+ * Mostra só as linhas cujo Nº (ou Nº alternativo) contém o que foi digitado, ou cuja Descrição contém o texto
+ * (sem diferenciar maiúsculas e acentos). Em Bens/Desincorporações, o título do setor dos achados continua visível.
+ * Busca vazia = mostra tudo. Ao lado da caixa aparece quantos foram encontrados.
+ */
+function aplicarBusca(sh) {
+  if (!sh) return;
+  const nome = sh.getName(), cel = CELULA_BUSCA[nome];
+  if (!cel) return;
+  const rDica = sh.getRange(cel).offset(0, 1);
+  const busca = semAcento(sh.getRange(cel).getDisplayValue());
+  const ult = sh.getLastRow();
+  if (ult >= 3) sh.showRows(3, ult - 2);
+  if (!busca || ult < 3) {
+    rDica.setValue('← digite o nº ou parte da descrição e tecle Enter').setFontColor('#888888').setFontWeight('normal');
+    return;
+  }
+  const cab = CABECALHOS[nome], n = ult - 2;
+  const iNum = cab.indexOf('Nº Patrimônio'), iAlt = cab.indexOf('Nº Patrimônio Alt.'), iDesc = cab.indexOf('Descrição');
+  const num = chaveNum(busca);
+  const vals = sh.getRange(3, 1, n, cab.length).getDisplayValues();
+  const ver = new Array(n).fill(false);
+  let titulo = -1, achados = 0;
+  vals.forEach((r, i) => {
+    const desc = texto(r[iDesc]);
+    if (!desc) { if (texto(r[0])) titulo = i; return; } // título de setor (só a coluna A) ou linha vazia
+    const ok = chaveNum(r[iNum]).includes(num) || (iAlt >= 0 && texto(r[iAlt]) !== '' && chaveNum(r[iAlt]).includes(num))
+      || semAcento(desc).includes(busca);
+    if (!ok) return;
+    ver[i] = true; achados++;
+    if (titulo >= 0) ver[titulo] = true;
+  });
+  // Esconde de uma vez cada trecho seguido de linhas que não batem
+  let ini = -1;
+  for (let i = 0; i <= n; i++) {
+    if (i < n && !ver[i]) { if (ini < 0) ini = i; }
+    else if (ini >= 0) { sh.hideRows(3 + ini, i - ini); ini = -1; }
+  }
+  rDica.setValue(achados ? achados + ' encontrado(s) · apague a busca para ver tudo' : 'Nada encontrado · apague a busca para ver tudo')
+    .setFontColor(achados ? '#1f4e5f' : '#c62828').setFontWeight('bold');
+}
+
+/** Uma vez: linha de busca nas abas, mais recente em cima e abas de cadastro escondidas. */
+function migrarBusca() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_BUSCA') === 'feito') return;
+  const ss = planilha();
+  MAIS_RECENTE_EM_CIMA.forEach(n => {
+    const sh = ss.getSheetByName(n);
+    if (!sh) return;
+    prepararBusca(sh);
+    ordenarRecentes(sh);
+  });
+  organizarBens(ss);
+  organizarDesincorporados(ss);
+  esconderCadastros(ss);
+  props.setProperty('MIGRACAO_BUSCA', 'feito');
 }
 
 function limparAbaixo(sh) {
@@ -1175,7 +1321,9 @@ function historicoDe(ss, num) {
   const de = (nome, mov, detalhe) => {
     const cab = CABECALHOS[nome];
     const c = (rot) => cab.indexOf(rot);
-    linhasDe(ss, nome).filter(r => mesmo(r[c('Nº Patrimônio')]) && texto(r[c('Descrição')]))
+    const linhas = linhasDe(ss, nome);
+    if (MAIS_RECENTE_EM_CIMA.includes(nome)) linhas.reverse(); // mesmo dia: o mais antigo primeiro
+    linhas.filter(r => mesmo(r[c('Nº Patrimônio')]) && texto(r[c('Descrição')]))
       .forEach(r => hist.push([r[c('Data')], '', mov, detalhe(r, c)])); // a hora não é mais gravada
   };
   const contar = (v) => (v ? v.split('·').length : 0); // "FOTO 1 · FOTO 2" = 2
