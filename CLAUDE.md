@@ -205,3 +205,5 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
 - 2026-11-30i (SW v36, só app): **Pendências separadas por dia** em que foi feito (Hoje / Ontem / dia da semana + "há N dias", mais antigo em cima, em laranja)
   e botão **Cancelar em cada item** (`descartar(...ids)`): cancelar incorporação/alteração também cancela os itens seguintes do mesmo bem (com confirmação).
   `baixarDados` guarda a planilha pura em kv `base` → cancelar refaz a cópia local sem internet (base + fila restante). Só sintaxe verificada. **Aguardando teste real.**
+
+- 2026-11-30j: Pendências com caixas de seleção (todos/dia/item; marcar puxa itens anteriores do mesmo nº, desmarcar solta os posteriores); envia só os marcados (enviarMarcados/enviar(manual, ids)). Tentar de novo envia só o item. SW v37.

@@ -80,8 +80,11 @@ export async function recarregarDados(minimoMs = 0) {
   } catch { return false; }
 }
 
-/** `manual` = botão "Enviar agora": envia mesmo com a opção de dados móveis desligada. */
-export async function enviar(manual = false) {
+/**
+ * `manual` = botão "Enviar": envia mesmo com a opção de dados móveis desligada.
+ * `ids` = só esses itens (os marcados em Pendências); sem ids = todos.
+ */
+export async function enviar(manual = false, ids = null) {
   if (enviando || !configurado()) return;
   aguardandoWifi = navigator.onLine && !redeLiberada(manual);
   if (!redeLiberada(manual)) return avisar();
@@ -89,7 +92,7 @@ export async function enviar(manual = false) {
   let versaoAntiga = false;
   avisar();
   try {
-    const fila = (await db.todos('fila')).filter((o) => o.estado !== 'erro').sort((a, b) => a.criado - b.criado);
+    const fila = (await db.todos('fila')).filter((o) => o.estado !== 'erro' && (!ids || ids.includes(o.id))).sort((a, b) => a.criado - b.criado);
     for (const pacote of emPacotes(fila)) {
       // A miniatura do documento (previa) só serve no celular: não vai para a planilha
       const ops = pacote.map(({ estado, criado, erro, ...o }) => (o.docs ? { ...o, docs: o.docs.map(({ previa, ...d }) => d) } : o));
@@ -151,15 +154,25 @@ export async function descartar(...ids) {
 export async function tentarDeNovo(id) {
   const op = await db.ler('fila', id);
   if (op) await db.gravar('fila', { ...op, estado: 'pendente', erro: null });
-  await enviar(true);
+  await enviar(true, [id]);
 }
 
 /** Volta todos os itens recusados para a fila e envia (ex.: depois de atualizar o Apps Script). */
 export async function tentarTodos() {
+  const ids = [];
   for (const op of await db.todos('fila')) {
-    if (op.estado === 'erro') await db.gravar('fila', { ...op, estado: 'pendente', erro: null });
+    if (op.estado === 'erro') { await db.gravar('fila', { ...op, estado: 'pendente', erro: null }); ids.push(op.id); }
   }
-  await enviar(true);
+  await enviar(true, ids);
+}
+
+/** Envia só os itens marcados (os recusados entre eles voltam a tentar). */
+export async function enviarMarcados(ids) {
+  for (const id of ids) {
+    const op = await db.ler('fila', id);
+    if (op?.estado === 'erro') await db.gravar('fila', { ...op, estado: 'pendente', erro: null });
+  }
+  await enviar(true, ids);
 }
 
 /** Tamanho (aprox., em caracteres base64) dos arquivos de uma operação. */

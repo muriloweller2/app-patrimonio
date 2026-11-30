@@ -1,6 +1,6 @@
 import { icone } from '../icones.js';
 import { db } from '../db.js';
-import { enviar, descartar, tentarDeNovo, tentarTodos, estado } from '../sync.js';
+import { enviarMarcados, descartar, tentarDeNovo, tentarTodos, estado } from '../sync.js';
 import { chaveNum } from '../dados.js';
 import { esc, toast } from '../ui.js';
 import { configurado, usaDadosMoveis, tipoConexao } from '../config.js';
@@ -37,6 +37,9 @@ function tituloDia(dia) {
 /** "2026-11-28" → "28/11/2026" */
 const dataBr = (iso) => iso.split('-').reverse().join('/');
 
+// Itens que a pessoa DESMARCOU (o resto vem marcado). Fica guardado enquanto o app está aberto.
+const desmarcados = new Set();
+
 export async function render(el) {
   const fila = (await db.todos('fila')).sort((a, b) => a.criado - b.criado);
   const st = await estado();
@@ -56,20 +59,27 @@ export async function render(el) {
     <p class="sub">${fila.length ? `${fila.length} item(ns) ainda não chegaram na planilha. Toque em Cancelar para desfazer um item: ele não vai mais para a planilha.` : 'Tudo enviado para a planilha.'}</p>
     ${!configurado() ? `<div class="aviso">${icone('ferramenta')}<div>Configure a conexão em <a href="#/ajustes">Ajustes</a>.</div></div>` : ''}
     ${st.ultimoErro ? `<div class="aviso">${icone('alerta')}<div>Último envio falhou: ${esc(st.ultimoErro)}</div></div>` : ''}
-    ${fila.length ? `<button class="botao botao--bloco" id="enviar" ${st.enviando ? 'disabled' : ''}>${icone('nuvem')} ${st.enviando ? 'Enviando…' : `Enviar ${fila.length - st.erros || ''} para a planilha`}</button>` : `<div class="vazio">${icone('nuvem')}</div>`}
+    ${fila.length ? `
+      <div class="fila-topo">
+        <label class="marca"><input type="checkbox" id="todosMarcar"> <span>Marcar todos</span></label>
+        <button class="botao botao--bloco" id="enviar" ${st.enviando ? 'disabled' : ''}></button>
+      </div>` : `<div class="vazio">${icone('nuvem')}</div>`}
     ${st.erros > 1 ? `<button class="botao botao--sec botao--bloco" id="todos" ${st.enviando ? 'disabled' : ''}>Tentar de novo os ${st.erros} recusados</button>` : ''}
     ${dias.map((d) => `
-      <section class="fila-dia${d.t < hoje ? ' fila-dia--antigo' : ''}">
-        <h3>${icone('calendario')} ${esc(tituloDia(new Date(d.t)))} <small>${d.ops.length} item(ns)</small></h3>
+      <section class="fila-dia${d.t < hoje ? ' fila-dia--antigo' : ''}" data-dia="${d.t}">
+        <h3><label class="marca"><input type="checkbox" data-marcar-dia="${d.t}" aria-label="Marcar o dia"></label>${icone('calendario')} ${esc(tituloDia(new Date(d.t)))} <small>${d.ops.length} item(ns)</small></h3>
         ${d.t < hoje ? '<p class="fila-dia__aviso">Feito em outro dia e ainda não enviado.</p>' : ''}
         <ul class="lista lista--fila">
           ${d.ops.map((op) => `
             <li class="${op.estado === 'erro' ? 'com-erro' : ''}">
-              <div>
-                <strong>${NOMES[op.action] || op.action}</strong>
-                <span>${esc(resumo(op))}</span>
-                <small>${hora(op.quando)}${op.data ? ` · data no registro: <b>${dataBr(op.data)}</b>` : ''} · ${op.estado === 'erro' ? `<b>Recusado:</b> ${esc(op.erro)}` : 'Aguardando envio'}</small>
-              </div>
+              <label class="fila-item">
+                <input type="checkbox" data-marcar="${op.id}" ${desmarcados.has(op.id) ? '' : 'checked'}>
+                <div>
+                  <strong>${NOMES[op.action] || op.action}</strong>
+                  <span>${esc(resumo(op))}</span>
+                  <small>${hora(op.quando)}${op.data ? ` · data no registro: <b>${dataBr(op.data)}</b>` : ''} · ${op.estado === 'erro' ? `<b>Recusado:</b> ${esc(op.erro)}` : 'Aguardando envio'}</small>
+                </div>
+              </label>
               <div class="lista__acoes${op.estado === 'erro' ? '' : ' lista__acoes--um'}">
                 ${op.estado === 'erro' ? `<button class="botao botao--sec" data-tentar="${op.id}">Tentar de novo</button>` : ''}
                 <button class="botao botao--sec botao--cancelar" data-descartar="${op.id}">${icone('lixeira')} Cancelar</button>
@@ -82,7 +92,51 @@ export async function render(el) {
   // Só no Wi-Fi + dados móveis agora = confirma antes (fotos gastam dados)
   const liberado = () => usaDadosMoveis() || tipoConexao() !== 'movel'
     || confirm('Você está nos dados móveis e escolheu "Só no Wi-Fi" em Ajustes. Enviar mesmo assim?');
-  el.querySelector('#enviar')?.addEventListener('click', async () => { if (!liberado()) return; await enviar(true); render(el); });
+
+  // Caixas de seleção: o que estiver marcado é o que vai para a planilha
+  const caixas = [...el.querySelectorAll('[data-marcar]')];
+  const marcados = () => fila.filter((o) => !desmarcados.has(o.id));
+  function atualizar() {
+    caixas.forEach((c) => (c.checked = !desmarcados.has(c.dataset.marcar)));
+    el.querySelectorAll('[data-marcar-dia]').forEach((c) => {
+      const ops = dias.find((d) => String(d.t) === c.dataset.marcarDia).ops;
+      const n = ops.filter((o) => !desmarcados.has(o.id)).length;
+      c.checked = n === ops.length; c.indeterminate = n > 0 && n < ops.length;
+    });
+    const n = marcados().length;
+    const todos = el.querySelector('#todosMarcar');
+    if (todos) { todos.checked = n === fila.length; todos.indeterminate = n > 0 && n < fila.length; }
+    const bt = el.querySelector('#enviar');
+    if (bt) {
+      bt.innerHTML = `${icone('nuvem')} ${st.enviando ? 'Enviando…' : n ? `Enviar ${n === fila.length ? 'todos (' + n + ')' : n + ' marcado' + (n > 1 ? 's' : '')}` : 'Marque o que quer enviar'}`;
+      bt.disabled = st.enviando || !n;
+    }
+  }
+  /** Marca/desmarca um item. Itens do mesmo bem dependem da ordem: marcar puxa os anteriores, desmarcar solta os posteriores. */
+  function marcar(op, sim, avisar = true) {
+    const n = numDe(op);
+    const ligados = n ? fila.filter((o) => numDe(o) === n && (sim ? o.criado < op.criado : o.criado > op.criado)) : [];
+    const mudou = ligados.filter((o) => desmarcados.has(o.id) === sim);
+    [op, ...ligados].forEach((o) => (sim ? desmarcados.delete(o.id) : desmarcados.add(o.id)));
+    if (avisar && mudou.length) toast(`${sim ? 'Marcado(s) também' : 'Desmarcado(s) também'} ${mudou.length} item(ns) do mesmo nº ${sim ? 'feito(s) antes' : 'feito(s) depois'}`, 'aviso');
+  }
+  caixas.forEach((c) => (c.onchange = () => { marcar(fila.find((o) => o.id === c.dataset.marcar), c.checked); atualizar(); }));
+  el.querySelectorAll('[data-marcar-dia]').forEach((c) => (c.onchange = () => {
+    dias.find((d) => String(d.t) === c.dataset.marcarDia).ops.forEach((o) => marcar(o, c.checked, false));
+    atualizar();
+  }));
+  el.querySelector('#todosMarcar')?.addEventListener('change', (e) => {
+    fila.forEach((o) => (e.target.checked ? desmarcados.delete(o.id) : desmarcados.add(o.id)));
+    atualizar();
+  });
+  atualizar();
+
+  el.querySelector('#enviar')?.addEventListener('click', async () => {
+    const ids = marcados().map((o) => o.id);
+    if (!ids.length || !liberado()) return;
+    await enviarMarcados(ids);
+    render(el);
+  });
   el.querySelector('#todos')?.addEventListener('click', async () => { if (!liberado()) return; await tentarTodos(); render(el); });
   el.querySelectorAll('[data-tentar]').forEach((b) => (b.onclick = async () => { if (!liberado()) return; await tentarDeNovo(b.dataset.tentar); render(el); }));
   el.querySelectorAll('[data-descartar]').forEach((b) => (b.onclick = async () => {

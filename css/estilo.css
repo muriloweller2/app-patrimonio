@@ -626,5 +626,13 @@ dialog.editor:not([open]) { display: none; }
 .fila-dia__aviso { margin: 0; font-size: 13px; color: var(--cor-aviso); font-weight: 600; }
 .lista__acoes--um { grid-template-columns: 1fr; justify-items: end; }
 .lista__acoes--um .botao { width: auto; padding: 0 16px; }
+/* Pendências: caixas de seleção */
+.marca { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; }
+.marca input, .fila-item input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--cor-primaria, #1565c0); }
+.fila-topo { display: grid; gap: 10px; margin-top: 12px; }
+.fila-topo .marca { min-height: 40px; padding: 0 4px; }
+.fila-item { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: start; cursor: pointer; }
+.fila-item > div { display: grid; gap: 2px; }
+.fila-dia h3 .marca { gap: 0; }
 .botao--cancelar { color: var(--cor-desincorporar); }
 .botao--cancelar .ico { width: 18px; height: 18px; }
