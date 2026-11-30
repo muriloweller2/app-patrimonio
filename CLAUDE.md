@@ -10,6 +10,7 @@ facilita o lançamento no sistema oficial (Wareline, desktop e fechado — **sem
 - Diagnosticar antes de mudar. Nunca dizer que algo foi testado se não foi.
 - **Custo zero**: só serviços gratuitos. Não introduzir nada pago nem com risco de cobrança.
 - Economizar tokens: respostas objetivas, avisar o usuário quando for bom usar /compact ou /clear.
+- **Ao terminar cada mudança: commit + push e copiar `apps-script/Codigo.gs` para a área de transferência, sem perguntar** (pedido do usuário, 2026-11-30).
 - Layout bonito, limpo e intuitivo, pensado para uso com **uma mão, em pé, no celular**.
 
 ## Arquitetura (decidida em 2026-11-26)
