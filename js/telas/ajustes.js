@@ -5,7 +5,7 @@ import { recarregarDados } from '../sync.js';
 import { esc, toast, botoesLimpar } from '../ui.js';
 
 export const titulo = 'Ajustes';
-export const VERSAO_APP = 'v38 (30/11)'; // subir junto com o CACHE do sw.js
+export const VERSAO_APP = 'v39 (30/11)'; // subir junto com o CACHE do sw.js
 
 export function render(el) {
   const cfg = lerConfig();
@@ -45,7 +45,7 @@ export function render(el) {
           <label><input type="radio" name="dados" value="nao" ${cfg.dadosMoveis === false ? 'checked' : ''}><span>Só no Wi-Fi</span></label>
         </div>
         <small>${{ wifi: 'Agora: conectado no Wi-Fi.', movel: 'Agora: usando dados móveis.', desconhecida: 'Este celular não informa se é Wi-Fi ou dados móveis; nesse caso o app sempre envia.' }[tipoConexao()]}
-        O envio é sempre pelo botão Enviar em Pendências. Com "Só no Wi-Fi", o app pede confirmação antes de enviar pelos dados móveis e não baixa a planilha sozinho fora do Wi-Fi.</small>
+        O envio dos bens é sempre pelo botão Enviar em Pendências (grupos, subgrupos, localizações e situações vão sozinhos). Com "Só no Wi-Fi", o app pede confirmação antes de enviar pelos dados móveis e não baixa a planilha sozinho fora do Wi-Fi.</small>
       </div>
     </div>
     <p class="sub" style="text-align:center">Versão do app: ${VERSAO_APP}</p>

@@ -1,6 +1,6 @@
 import { icone } from '../icones.js';
 import { db } from '../db.js';
-import { enviarMarcados, descartar, tentarDeNovo, tentarTodos, estado } from '../sync.js';
+import { enviarMarcados, descartar, tentarDeNovo, tentarTodos, estado, ehCadastro } from '../sync.js';
 import { chaveNum } from '../dados.js';
 import { esc, toast } from '../ui.js';
 import { configurado, usaDadosMoveis, tipoConexao } from '../config.js';
@@ -44,7 +44,8 @@ let geracao = 0;
 
 export async function render(el) {
   const minha = ++geracao;
-  const fila = (await db.todos('fila')).sort((a, b) => a.criado - b.criado);
+  // Cadastros vão sozinhos para a planilha: só aparecem aqui se ela recusar
+  const fila = (await db.todos('fila')).filter((o) => !ehCadastro(o) || o.estado === 'erro').sort((a, b) => a.criado - b.criado);
   const st = await estado();
   if (minha !== geracao) return;
 

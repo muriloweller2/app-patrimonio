@@ -9,6 +9,10 @@ const ACOES_DE_BEM = ['incorporar', 'alterar', 'desincorporar', 'transferir'];
 let enviando = false;
 let ultimoErro = null;
 let aguardandoWifi = false;
+let cadastroEsperando = false; // cadastro criado durante um envio: manda logo depois
+
+/** Grupo, subgrupo, localização, situação: vão sozinhos para a planilha (não ficam em Pendências). */
+export const ehCadastro = (o) => !ACOES_DE_BEM.includes(o.action);
 
 /** Guarda a operação na fila e já aplica na cópia local. Não envia: chame enviar() depois. */
 export async function registrar(action, dados) {
@@ -82,7 +86,7 @@ export async function recarregarDados(minimoMs = 0) {
 
 /**
  * `manual` = botão "Enviar": envia mesmo com a opção de dados móveis desligada.
- * `ids` = só esses itens (os marcados em Pendências); sem ids = todos.
+ * `ids` = só esses itens (os marcados em Pendências); sem ids = todos. Cadastros pendentes sempre vão junto (antes dos bens).
  */
 export async function enviar(manual = false, ids = null) {
   if (enviando || !configurado()) return;
@@ -93,7 +97,7 @@ export async function enviar(manual = false, ids = null) {
   const res = { enviados: 0, recusados: 0 };
   avisar();
   try {
-    const fila = (await db.todos('fila')).filter((o) => o.estado !== 'erro' && (!ids || ids.includes(o.id))).sort((a, b) => a.criado - b.criado);
+    const fila = (await db.todos('fila')).filter((o) => o.estado !== 'erro' && (!ids || ids.includes(o.id) || ehCadastro(o))).sort((a, b) => a.criado - b.criado);
     for (const pacote of emPacotes(fila)) {
       // A miniatura do documento (previa) só serve no celular: não vai para a planilha
       const ops = pacote.map(({ estado, criado, erro, ...o }) => (o.docs ? { ...o, docs: o.docs.map(({ previa, ...d }) => d) } : o));
@@ -115,6 +119,7 @@ export async function enviar(manual = false, ids = null) {
   } finally {
     enviando = false;
     avisar();
+    if (cadastroEsperando) { cadastroEsperando = false; setTimeout(enviarCadastros, 0); }
   }
   return res;
 }
@@ -122,7 +127,7 @@ export async function enviar(manual = false, ids = null) {
 export async function estado() {
   const fila = await db.todos('fila');
   return {
-    pendentes: fila.filter((o) => o.estado !== 'erro').length,
+    pendentes: fila.filter((o) => o.estado !== 'erro' && !ehCadastro(o)).length,
     erros: fila.filter((o) => o.estado === 'erro').length,
     enviando,
     ultimoErro,
@@ -177,6 +182,14 @@ export async function enviarMarcados(ids) {
   return enviar(true, ids);
 }
 
+/** Envia na hora os cadastros (grupo, subgrupo, local, situação) que ainda não chegaram na planilha. Pequenos: ignora "Só no Wi-Fi". */
+export async function enviarCadastros() {
+  if (!navigator.onLine || !configurado()) return null;
+  if (enviando) { cadastroEsperando = true; return null; }
+  const ids = (await db.todos('fila')).filter((o) => ehCadastro(o) && o.estado !== 'erro').map((o) => o.id);
+  return ids.length ? enviar(true, ids) : null;
+}
+
 /** Tamanho (aprox., em caracteres base64) dos arquivos de uma operação. */
 const peso = (op) => [...(op.fotos || []), ...(op.docs || []), ...(op.foto ? [op.foto] : [])]
   .reduce((t, a) => t + (a.base64?.length || 0), 0);
@@ -200,14 +213,15 @@ function avisar() {
 }
 
 /**
- * O ENVIO É SÓ MANUAL (botão Enviar em Pendências), a pedido do usuário: ele cadastra o setor todo e envia no fim.
- * Automático é só BAIXAR a planilha (grupos, locais, bens) para conferir nº repetido: ao abrir, ao voltar a internet/app.
+ * O ENVIO DOS BENS É SÓ MANUAL (botão Enviar em Pendências), a pedido do usuário: ele cadastra o setor todo e envia no fim.
+ * Cadastros (grupo, subgrupo, local, situação) vão sozinhos: na hora em que são criados ou quando a internet volta.
+ * Automático também é BAIXAR a planilha (grupos, locais, bens) para conferir nº repetido: ao abrir, ao voltar a internet/app.
  */
 export function iniciarSync() {
-  const baixar = () => recarregarDados(60000);
+  const baixar = () => { enviarCadastros(); recarregarDados(60000); };
   window.addEventListener('online', baixar);
   navigator.connection?.addEventListener?.('change', baixar);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && baixar());
-  recarregarDados();
+  enviarCadastros().then((r) => r || recarregarDados());
   avisar();
 }
