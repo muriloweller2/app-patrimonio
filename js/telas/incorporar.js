@@ -82,6 +82,7 @@ export async function render(el, numeroEdicao = null) {
       </div>
       ${seletor('grupo', 'Grupo', true, 'Escolher grupo')}
       ${seletor('subgrupo', 'Subgrupo', true, 'Escolha o grupo primeiro')}
+      ${seletor('local', 'Localização', true, 'Escolher setor')}
       ${texto('descricao', 'Descrição do bem', { obrigatorio: true })}
       <div class="duas-colunas">
         ${texto('marca', 'Marca')}
@@ -104,7 +105,6 @@ export async function render(el, numeroEdicao = null) {
         </div>
       </div>
 
-      ${seletor('local', 'Localização', true, 'Escolher setor')}
 
       ${anexosHtml()}
 
@@ -225,8 +225,8 @@ export async function render(el, numeroEdicao = null) {
       ['patrimonio', valorTexto('patrimonio')],
       ['grupo', escolha.grupo],
       ['subgrupo', escolha.subgrupo],
-      ['descricao', valorTexto('descricao')],
       ['local', escolha.local],
+      ['descricao', valorTexto('descricao')],
     ].filter(([, v]) => !v).map(([id]) => id);
 
     el.querySelectorAll('.invalido').forEach((c) => c.classList.remove('invalido'));
