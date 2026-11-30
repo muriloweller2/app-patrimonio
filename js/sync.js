@@ -112,8 +112,11 @@ export async function enviar(manual = false, ids = null) {
       }
       avisar(); // a tela de Pendências tira na hora o que já chegou na planilha
     }
-    await baixarDados();
     ultimoErro = versaoAntiga ? SCRIPT_ANTIGO : null;
+    // Os itens já saíram de Pendências. Agora, sem prender a tela: atualiza o celular e pede para a planilha se arrumar
+    enviando = false;
+    avisar();
+    baixarDados().catch(() => {}).finally(() => { if (res.enviados) chamar('arrumar').catch(() => {}); });
   } catch (err) {
     ultimoErro = err.message;
   } finally {

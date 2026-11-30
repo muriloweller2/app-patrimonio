@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-30d';
+const VERSAO_SCRIPT = '2026-11-30e';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -100,21 +100,34 @@ function processar(req) {
     migrarBaixas();
     migrarDesincorporados();
     migrarDesPorSetor();
+    if (req.action === 'arrumar') { arrumarPendente(); return { ok: true, versao: VERSAO_SCRIPT }; }
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
-    // Se mexeu em bens, atualiza as abas Consulta e Por Setor e acerta a largura das colunas
+    // Se mexeu em bens, só ANOTA que precisa arrumar (ordenar Bens, abas Consulta/Por Setor, larguras):
+    // assim a resposta volta na hora e o app tira o item de Pendências. O app pede 'arrumar' logo depois.
     if (ops.some(o => ['incorporar', 'alterar', 'desincorporar', 'transferir'].includes(o.action))) {
-      try {
-        organizarBens(planilha());
-        if (ops.some(o => o.action === 'desincorporar')) organizarDesincorporados(planilha());
-        atualizarVisoes(planilha());
-        [ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF].forEach(n => ajustarLarguras(aba(n)));
-      } catch (err) { /* não impede o envio */ }
+      const props = PropertiesService.getScriptProperties();
+      const des = props.getProperty('ARRUMAR') === 'des' || ops.some(o => o.action === 'desincorporar');
+      props.setProperty('ARRUMAR', des ? 'des' : 'bens');
     }
     return req.action === 'lote' ? { ok: true, versao: VERSAO_SCRIPT, resultados } : resultados[0];
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Ordena a aba Bens, atualiza Consulta e Por Setor e acerta larguras (se algum envio anotou que precisa). */
+function arrumarPendente() {
+  const props = PropertiesService.getScriptProperties();
+  const pend = props.getProperty('ARRUMAR');
+  if (!pend) return;
+  try {
+    organizarBens(planilha());
+    if (pend === 'des') organizarDesincorporados(planilha());
+    atualizarVisoes(planilha());
+    [ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF].forEach(n => ajustarLarguras(aba(n)));
+  } catch (err) { /* tenta de novo no próximo envio */ return; }
+  props.deleteProperty('ARRUMAR');
 }
 
 function executarSeguro(op) {
