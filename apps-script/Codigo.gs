@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-30h';
+const VERSAO_SCRIPT = '2026-11-30i';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -1042,6 +1042,8 @@ function migrarDesPorSetor() {
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Patrimônio')
+    .addItem('Buscar bem (painel em tempo real)', 'abrirPainelBusca')
+    .addSeparator()
     .addItem('Configurar planilha', 'configurarPlanilha')
     .addItem('Atualizar Consulta e Por Setor', 'atualizarVisoesMenu')
     .addItem('Organizar Bens e Desincorporações por setor', 'organizarBensMenu')
@@ -1315,6 +1317,18 @@ function escreverBloco(sh, linha, titulo, cab, linhas, largura) {
 }
 
 /** Tudo que aconteceu com o bem (nº já em chaveNum), em ordem de data: [[data, '', movimento, detalhe], ...]. Usado na Consulta e no app. */
+const contarArquivos = (v) => (v ? v.split('·').length : 0); // "FOTO 1 · FOTO 2" = 2
+/** Abas de movimento: [aba, nome do movimento, texto do detalhe]. Usado na Consulta, no app e no painel de busca. */
+const MOVIMENTOS = [
+  [ABAS.INC, 'Incorporação', (r, c) => r[c('Descrição')] + ' – ' + r[c('Localização')]],
+  [ABAS.ALT, 'Alteração', (r, c) => {
+    const campo = r[c('Campo')], a = r[c('Valor anterior')], d = r[c('Novo valor')];
+    return COLS_LINK[campo] ? campo + ': ' + contarArquivos(a) + ' → ' + contarArquivos(d) + ' arquivo(s)' : campo + ': ' + (a || '(vazio)') + ' → ' + (d || '(vazio)');
+  }],
+  [ABAS.DES, 'Desincorporação', (r, c) => r[c('Descrição')] + (r[c('Motivo')] ? ' · Motivo: ' + r[c('Motivo')] : '')],
+  [ABAS.TRANSF, 'Transferência', (r, c) => r[c('Setor de origem')] + ' → ' + r[c('Setor de destino')] + (r[c('Motivo')] ? ' · Motivo: ' + r[c('Motivo')] : '')],
+];
+
 function historicoDe(ss, num) {
   const mesmo = (v) => chaveNum(v) === num;
   const hist = [];
@@ -1326,14 +1340,7 @@ function historicoDe(ss, num) {
     linhas.filter(r => mesmo(r[c('Nº Patrimônio')]) && texto(r[c('Descrição')]))
       .forEach(r => hist.push([r[c('Data')], '', mov, detalhe(r, c)])); // a hora não é mais gravada
   };
-  const contar = (v) => (v ? v.split('·').length : 0); // "FOTO 1 · FOTO 2" = 2
-  de(ABAS.INC, 'Incorporação', (r, c) => r[c('Descrição')] + ' – ' + r[c('Localização')]);
-  de(ABAS.ALT, 'Alteração', (r, c) => {
-    const campo = r[c('Campo')], a = r[c('Valor anterior')], d = r[c('Novo valor')];
-    return COLS_LINK[campo] ? campo + ': ' + contar(a) + ' → ' + contar(d) + ' arquivo(s)' : campo + ': ' + (a || '(vazio)') + ' → ' + (d || '(vazio)');
-  });
-  de(ABAS.DES, 'Desincorporação', (r, c) => r[c('Descrição')] + (r[c('Motivo')] ? ' · Motivo: ' + r[c('Motivo')] : ''));
-  de(ABAS.TRANSF, 'Transferência', (r, c) => r[c('Setor de origem')] + ' → ' + r[c('Setor de destino')] + (r[c('Motivo')] ? ' · Motivo: ' + r[c('Motivo')] : ''));
+  MOVIMENTOS.forEach(([nome, mov, detalhe]) => de(nome, mov, detalhe));
   const ordem = (r) => r[0].split('/').reverse().join('');
   hist.sort((a, b) => ordem(a).localeCompare(ordem(b))); // mesmo dia: fica na ordem das abas
   return hist;
@@ -1435,3 +1442,150 @@ function salvarGrupo(op) {
   }
   return r;
 }
+
+
+// ───────────────────────── Painel de busca em tempo real (barra lateral, só no navegador do computador) ─────────────────────────
+
+function abrirPainelBusca() {
+  SpreadsheetApp.getUi().showSidebar(HtmlService.createHtmlOutput(PAINEL_HTML).setTitle('Buscar bem'));
+}
+
+/** Tudo que o painel precisa, de uma vez (a busca acontece no painel, sem voltar à planilha a cada letra). */
+function dadosPainel() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const bens = [];
+  const pegar = (nome, status) => {
+    const sh = ss.getSheetByName(nome);
+    if (!sh || sh.getLastRow() < 3) return;
+    const cab = CABECALHOS[nome], c = (rot) => cab.indexOf(rot);
+    sh.getRange(1, 1, sh.getLastRow(), cab.length).getDisplayValues().forEach((r, i) => {
+      if (i < 2 || !texto(r[0]) || !texto(r[c('Descrição')]) || r[0] === 'Ordenar por:') return; // títulos de setor não têm descrição
+      if (!status && !texto(r[c('Status')])) return;
+      bens.push({ n: texto(r[0]), alt: texto(r[c('Nº Patrimônio Alt.')]), d: texto(r[c('Descrição')]),
+        s: texto(r[c('Localização')]), st: status || texto(r[c('Status')]), aba: nome, l: i + 1 });
+    });
+  };
+  pegar(ABAS.BENS);
+  pegar(ABAS.DES, 'DESINCORPORADO');
+
+  const mov = {};
+  MOVIMENTOS.forEach(([nome, nomeMov, detalhe]) => {
+    const sh = ss.getSheetByName(nome);
+    if (!sh || sh.getLastRow() < 2) return;
+    const cab = CABECALHOS[nome], c = (rot) => cab.indexOf(rot);
+    sh.getRange(2, 1, sh.getLastRow() - 1, cab.length).getDisplayValues().forEach((r, i) => {
+      const k = chaveNum(r[c('Nº Patrimônio')]);
+      if (!k || !texto(r[c('Descrição')]) || r[0] === 'Buscar:' || r[0] === 'Ordenar por:') return;
+      (mov[k] = mov[k] || []).push({ dt: texto(r[c('Data')]), o: chaveData(r[c('Data')]), m: nomeMov, x: detalhe(r, c), aba: nome, l: i + 2 });
+    });
+  });
+  // Mais recente primeiro (no mesmo dia vale a ordem da aba, que já tem o mais novo em cima)
+  Object.keys(mov).forEach(k => mov[k].sort((a, b) => b.o.localeCompare(a.o)));
+  return { bens, mov };
+}
+
+/** Painel → planilha: abre a aba e seleciona a linha (se a busca da aba escondia a linha, limpa a busca). */
+function irPara(nome, linha, num) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(nome);
+  if (!sh) return;
+  // A planilha pode ter mudado desde que o painel carregou: confere o nº e, se não bater, procura
+  if (chaveNum(sh.getRange(linha, 1).getDisplayValue()) !== chaveNum(num)) {
+    const achou = sh.getRange('A:A').createTextFinder(texto(num)).matchEntireCell(true).findNext();
+    if (!achou) return;
+    linha = achou.getRow();
+  }
+  if (sh.isRowHiddenByUser(linha) && CELULA_BUSCA[nome]) {
+    sh.getRange(CELULA_BUSCA[nome]).setValue('');
+    aplicarBusca(sh);
+  }
+  sh.activate();
+  sh.setActiveRange(sh.getRange(linha, 1, 1, sh.getLastColumn()));
+}
+
+const PAINEL_HTML = String.raw`<!DOCTYPE html>
+<html><head><base target="_top"><meta charset="utf-8">
+<style>
+  body { font-family: Arial, sans-serif; font-size: 13px; margin: 0; padding: 0 10px 10px; color: #222; }
+  .topo { position: sticky; top: 0; background: #fff; padding: 10px 0 6px; z-index: 1; }
+  #q { width: 100%; box-sizing: border-box; font-size: 15px; padding: 8px; border: 2px solid #c9a400; background: #fff3c4; border-radius: 4px; outline: none; }
+  .info { color: #777; font-size: 11px; margin-top: 5px; display: flex; justify-content: space-between; }
+  .info a { color: #1f4e5f; cursor: pointer; text-decoration: underline; }
+  .bem { border: 1px solid #ddd; border-radius: 4px; margin: 6px 0; padding: 7px; cursor: pointer; }
+  .bem:hover { border-color: #1f4e5f; }
+  .bem.des { background: #fdecea; }
+  .n { font-weight: bold; color: #1f4e5f; }
+  .st { font-size: 11px; color: #666; margin-top: 2px; }
+  .hist { margin: 7px 0 0; padding: 0; list-style: none; border-top: 1px dashed #bbb; }
+  .hist li { padding: 5px 0; border-bottom: 1px solid #eee; }
+  .hist b { color: #1f4e5f; }
+  .ir { float: right; font-size: 11px; color: #1f4e5f; text-decoration: underline; cursor: pointer; margin-left: 6px; }
+  .dica { color: #888; margin-top: 12px; line-height: 1.5; }
+</style></head>
+<body>
+  <div class="topo">
+    <input id="q" placeholder="Nº, plaqueta antiga ou descrição" autocomplete="off" autofocus>
+    <div class="info"><span id="cont">Carregando…</span><a id="atu">Atualizar</a></div>
+  </div>
+  <div id="res"></div>
+<script>
+  var D = null, lista = [], aberto = {}, t;
+  var $ = function (id) { return document.getElementById(id); };
+  function semAcento(v) { return String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim(); }
+  function chaveNum(v) { return String(v || '').trim().replace(/^0+(?=\d)/, '').toLowerCase(); }
+  function esc(v) { return String(v || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  function carregar() {
+    $('cont').textContent = 'Carregando…';
+    google.script.run.withSuccessHandler(function (d) {
+      D = d;
+      D.bens.forEach(function (b) { b._n = chaveNum(b.n); b._a = chaveNum(b.alt); b._d = semAcento(b.d); });
+      filtrar();
+      $('q').focus();
+    }).withFailureHandler(function (e) { $('cont').textContent = 'Erro: ' + e.message; }).dadosPainel();
+  }
+
+  function filtrar() {
+    if (!D) return;
+    var q = semAcento($('q').value), n = chaveNum(q);
+    if (!q) {
+      lista = [];
+      $('res').innerHTML = '<div class="dica">Digite o nº (ou parte dele), o nº da plaqueta antiga ou parte da descrição. A lista vai filtrando enquanto você digita.<br><br>Toque num bem para ver o histórico (o mais recente primeiro).</div>';
+      $('cont').textContent = D.bens.length + ' bens na planilha';
+      return;
+    }
+    var exato = function (b) { return b._n === n || (b._a && b._a === n) ? 0 : 1; };
+    lista = D.bens.filter(function (b) { return b._n.indexOf(n) >= 0 || (b._a && b._a.indexOf(n) >= 0) || b._d.indexOf(q) >= 0; })
+      .sort(function (x, y) { return exato(x) - exato(y); });
+    $('cont').textContent = lista.length ? lista.length + ' encontrado(s)' + (lista.length > 50 ? ' · mostrando 50' : '') : 'Nada encontrado';
+    var um = lista.length === 1;
+    $('res').innerHTML = lista.slice(0, 50).map(function (b, i) {
+      var h = D.mov[b._n] || [];
+      var abre = um || aberto[b.aba + b.l];
+      return '<div class="bem' + (b.st === 'DESINCORPORADO' ? ' des' : '') + '" data-i="' + i + '">' +
+        '<span class="ir" data-aba="' + esc(b.aba) + '" data-l="' + b.l + '" data-n="' + esc(b.n) + '">ir para a linha</span>' +
+        '<div class="n">Nº ' + esc(b.n) + (b.alt ? ' <span class="st">(plaqueta antiga ' + esc(b.alt) + ')</span>' : '') + '</div>' +
+        '<div>' + esc(b.d) + '</div>' +
+        '<div class="st">' + esc(b.s || 'Sem setor') + ' · ' + esc(b.st) + ' · ' + h.length + ' movimento(s) ' + (abre ? '▲' : '▼') + '</div>' +
+        (abre ? '<ul class="hist">' + (h.length ? h.map(function (m) {
+          return '<li><span class="ir" data-aba="' + esc(m.aba) + '" data-l="' + m.l + '" data-n="' + esc(b.n) + '">ver</span>' +
+            '<b>' + esc(m.m) + '</b> · ' + esc(m.dt) + '<br>' + esc(m.x) + '</li>';
+        }).join('') : '<li>Sem movimentos registrados</li>') + '</ul>' : '') +
+        '</div>';
+    }).join('');
+  }
+
+  $('res').addEventListener('click', function (e) {
+    var ir = e.target.closest('.ir');
+    if (ir) { google.script.run.irPara(ir.getAttribute('data-aba'), Number(ir.getAttribute('data-l')), ir.getAttribute('data-n')); return; }
+    var c = e.target.closest('.bem');
+    if (!c || lista.length === 1) return;
+    var b = lista[Number(c.getAttribute('data-i'))];
+    aberto[b.aba + b.l] = !aberto[b.aba + b.l];
+    filtrar();
+  });
+  $('q').addEventListener('input', function () { clearTimeout(t); t = setTimeout(filtrar, 100); });
+  $('atu').onclick = carregar;
+  carregar();
+</script>
+</body></html>`;
