@@ -6,6 +6,7 @@ import { lerDados, situacaoNumero, chaveNum } from '../dados.js';
 import { registrar, recarregarDados, estado } from '../sync.js';
 import { locais } from '../cadastros.js';
 import { esc, normalizar, toast, botaoX } from '../ui.js';
+import { escolherBem } from '../componentes.js';
 import { lerCodigo, lidoPorTexto } from '../leitor.js';
 import { campoDataHtml, ligarCampoData } from '../calendario.js';
 
@@ -30,10 +31,11 @@ export async function render(el) {
         <textarea class="entrada" id="motivo" rows="2" placeholder="Ex.: remanejamento, reforma do setor"></textarea>
       </div>
       <div class="campo" data-campo="bens">
-        <label for="numero">Bens <span class="obrig">*</span> <small class="dica">digite o nº ou leia a plaqueta</small></label>
+        <label for="numero">Bens <span class="obrig">*</span> <small class="dica">nº, plaqueta ou lupa (nome)</small></label>
         <div class="com-botao">
           <input class="entrada entrada--grande" id="numero" inputmode="numeric" enterkeyhint="done" placeholder="Nº de patrimônio">
           <button type="button" class="botao botao--sec botao--icone" id="add" aria-label="Adicionar">${icone('mais')}</button>
+          <button type="button" class="botao botao--sec botao--icone" id="buscar" aria-label="Buscar pelo nome">${icone('busca')}</button>
           <button type="button" class="botao botao--sec botao--icone" id="ler" aria-label="Ler código de barras">${icone('codigo')}</button>
         </div>
         <ul class="transf" id="lista"></ul>
@@ -99,15 +101,18 @@ export async function render(el) {
 
   $('add').onclick = async () => { if (await adicionar($('numero').value)) $('numero').value = ''; $('numero').focus(); };
   $('numero').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('add').click(); } });
-  // Câmera: depois de cada leitura abre de novo, para ir lendo vários bens; feche a câmera para parar
+  // Câmera: uma leitura por toque (reabrir sozinha relia a mesma plaqueta e avisava "já está na lista" sem parar)
   $('ler').onclick = async () => {
-    for (;;) {
-      let n;
-      try { n = await lerCodigo(`Bens para transferir (${itens.length})`); } catch (e) { return toast(e.message, 'erro'); }
-      if (!n) return;
-      if (lidoPorTexto()) toast(`Lido pelo número impresso: ${n}. Confira!`, 'aviso');
-      await adicionar(n);
-    }
+    let n;
+    try { n = await lerCodigo(`Bens para transferir (${itens.length})`); } catch (e) { return toast(e.message, 'erro'); }
+    if (!n) return;
+    if (lidoPorTexto()) toast(`Lido pelo número impresso: ${n}. Confira!`, 'aviso');
+    await adicionar(n);
+  };
+  // Lupa: busca pelo nome
+  $('buscar').onclick = async () => {
+    const b = await escolherBem((await lerDados()).bens, 'Adicionar bem à transferência');
+    if (b) adicionar(b.patrimonio);
   };
   $('lista').addEventListener('click', (e) => {
     const b = e.target.closest('[data-tirar]');

@@ -33,8 +33,8 @@ export function escolher({ titulo, itens, criar, nomeNovo = 'novo' }) {
     let resultado = null;
 
     const desenhar = () => {
-      const q = normalizar(busca.value);
-      const achados = itens.filter((i) => normalizar(`${i.rotulo} ${i.detalhe || ''}`).includes(q)).slice(0, 150);
+      const termos = normalizar(busca.value).split(/\s+/).filter(Boolean); // todas as palavras, em qualquer ordem
+      const achados = itens.filter((i) => { const t = normalizar(`${i.rotulo} ${i.detalhe || ''}`); return termos.every((q) => t.includes(q)); }).slice(0, 150);
       const texto = busca.value.trim();
       // "+ Cadastrar" fica no topo: cadastra sem sair do formulário (o que já foi preenchido não se perde)
       lista.innerHTML =
@@ -95,4 +95,19 @@ export function formulario({ titulo, campos, botao = 'Salvar', excluir = false, 
     dlg.showModal();
     form.querySelector('input')?.focus();
   });
+}
+
+/** Busca um bem ativo pelo nome (ou nº, marca, modelo, setor). Resolve com o bem ou null. */
+export async function escolherBem(bens, titulo = 'Buscar bem') {
+  const ativos = bens.filter((b) => b.status !== 'DESINCORPORADO')
+    .sort((a, b) => String(a.descricao).localeCompare(String(b.descricao), 'pt-BR', { sensitivity: 'base' }));
+  const item = await escolher({
+    titulo,
+    itens: ativos.map((b) => ({
+      bem: b,
+      rotulo: `${b.descricao} · nº ${b.patrimonio}`,
+      detalhe: [b.localizacao || 'Sem setor', b.marca, b.modelo, b.patrimonioAlt && `alt. ${b.patrimonioAlt}`].filter(Boolean).join(' · '),
+    })),
+  });
+  return item?.bem || null;
 }

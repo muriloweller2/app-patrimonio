@@ -4,6 +4,7 @@ import { icone } from '../icones.js';
 import { lerDados, situacaoNumero } from '../dados.js';
 import { registrar, recarregarDados, estado } from '../sync.js';
 import { esc, toast, botoesLimpar } from '../ui.js';
+import { escolherBem } from '../componentes.js';
 import { lerCodigo, lidoPorTexto } from '../leitor.js';
 import { anexosHtml, ligarAnexos } from '../anexos.js';
 import { campoDataHtml, ligarCampoData } from '../calendario.js';
@@ -14,7 +15,7 @@ export async function render(el) {
   const inicial = new URLSearchParams(location.hash.split('?')[1] || '').get('n') || '';
   el.innerHTML = `
     <h2>Desincorporar</h2>
-    <p class="sub">O bem sai da aba Bens e fica em Desincorporações, com a pasta dele no Drive. <span class="obrig">*</span> obrigatório</p>
+    <p class="sub">Digite o nº, leia a plaqueta ou busque pelo nome. O bem sai da aba Bens e fica em Desincorporações, com a pasta dele no Drive. <span class="obrig">*</span> obrigatório</p>
 
     <form id="form" class="cartao" novalidate autocomplete="off">
       ${campoDataHtml('data')}
@@ -22,14 +23,11 @@ export async function render(el) {
         <label for="patrimonio">Nº de Patrimônio <span class="obrig">*</span></label>
         <div class="com-botao">
           <input class="entrada entrada--grande" id="patrimonio" inputmode="numeric" enterkeyhint="next">
+          <button type="button" class="botao botao--sec botao--icone" data-buscar aria-label="Buscar pelo nome">${icone('busca')}</button>
           <button type="button" class="botao botao--sec botao--icone" data-ler aria-label="Ler código de barras">${icone('codigo')}</button>
         </div>
         <div id="aviso" class="aviso-campo" hidden></div>
         <div id="achado" class="bem-achado" hidden></div>
-      </div>
-      <div class="campo" data-campo="descricao" hidden>
-        <label for="descricao">Descrição do bem <span class="obrig">*</span> <small class="dica">não está na planilha</small></label>
-        <input class="entrada" id="descricao" autocomplete="off">
       </div>
       <div class="campo" data-campo="motivo">
         <label for="motivo">Motivo <span class="obrig">*</span></label>
@@ -50,13 +48,12 @@ export async function render(el) {
   const valor = (id) => $(id).value.trim();
   let alvo = null; // { tipo, bem } da situação do nº digitado
 
-  /** Mostra o que é o nº digitado: bem ativo (cartão), já desincorporado (erro) ou fora da planilha (pede descrição). */
-  async function conferir() {
+  /** Mostra o que é o nº digitado: bem ativo (cartão), já desincorporado (erro) ou não encontrado. `final` = mostra "não encontrado" mesmo com nº curto. */
+  async function conferir(final = false) {
     const n = valor('patrimonio');
     const aviso = $('aviso'), achado = $('achado');
     alvo = n ? situacaoNumero(await lerDados(), n) : null;
     aviso.hidden = true; achado.hidden = true;
-    campo('descricao').hidden = true;
     if (!n) return;
     if (alvo?.tipo === 'desincorporado') {
       const b = alvo.bem || alvo.registro;
@@ -76,15 +73,23 @@ export async function render(el) {
       achado.hidden = false;
       return;
     }
-    // Não está na planilha: bem antigo, só do Wareline
-    aviso.className = 'aviso-campo';
-    aviso.innerHTML = `${icone('alerta')}<span>Não está na planilha (bem antigo do Wareline). Informe a descrição.</span>`;
+    // Não achou: só avisa quando o nº parece completo (6 dígitos), para não piscar enquanto digita
+    if (!final && n.replace(/\D/g, '').length < 6) return;
+    aviso.className = 'aviso-campo aviso-campo--erro';
+    aviso.innerHTML = `${icone('alerta')}<span>Nº ${esc(n)} não encontrado na planilha. Toque na lupa para buscar pelo nome.</span>`;
     aviso.hidden = false;
-    campo('descricao').hidden = false;
   }
 
   $('patrimonio').addEventListener('input', () => { campo('patrimonio').classList.remove('invalido'); conferir(); });
-  ['descricao', 'motivo'].forEach((id) => $(id).addEventListener('input', () => campo(id).classList.remove('invalido')));
+  $('motivo').addEventListener('input', () => campo('motivo').classList.remove('invalido'));
+  $('patrimonio').addEventListener('blur', () => conferir(true));
+  // Lupa: busca o bem pelo nome (ou setor, marca, modelo)
+  el.querySelector('[data-buscar]').onclick = async () => {
+    const b = await escolherBem((await lerDados()).bens, 'Qual bem desincorporar?');
+    if (!b) return;
+    $('patrimonio').value = b.patrimonio;
+    $('patrimonio').dispatchEvent(new Event('input'));
+  };
   el.querySelector('[data-ler]').onclick = async () => {
     try {
       const n = await lerCodigo('Nº do bem a desincorporar');
@@ -97,9 +102,8 @@ export async function render(el) {
 
   $('form').onsubmit = async (e) => {
     e.preventDefault();
-    await conferir();
-    const semDescricao = !campo('descricao').hidden && !valor('descricao');
-    const faltando = [['patrimonio', !valor('patrimonio')], ['descricao', semDescricao], ['motivo', !valor('motivo')]]
+    await conferir(true);
+    const faltando = [['patrimonio', !valor('patrimonio')], ['motivo', !valor('motivo')]]
       .filter(([, falta]) => falta).map(([id]) => id);
     el.querySelectorAll('.invalido').forEach((c) => c.classList.remove('invalido'));
     if (faltando.length) {
@@ -112,8 +116,11 @@ export async function render(el) {
       return toast('Esse bem já foi desincorporado', 'erro');
     }
     const bem = alvo?.bem;
-    const patrimonio = bem ? bem.patrimonio : valor('patrimonio'); // leu a plaqueta antiga → usa o nº do bem
-    const descricao = bem ? bem.descricao : valor('descricao');
+    if (!bem) {
+      $('patrimonio').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return toast('Esse nº não está na planilha', 'erro');
+    }
+    const { patrimonio, descricao } = bem; // leu a plaqueta antiga → usa o nº do bem
     const semTermo = !anexos.qtdDocs ? '\n\nAtenção: nenhum termo foi escaneado.' : '';
     if (!confirm(`Desincorporar o nº ${patrimonio} – ${descricao}?\nEle sai da aba Bens e não pode mais ser alterado nem transferido.${semTermo}`)) return;
 

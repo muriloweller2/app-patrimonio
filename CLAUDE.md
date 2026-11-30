@@ -183,3 +183,8 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   (`.campo[hidden], .bem-achado[hidden]`). **Aba Desincorporações organizada por setor** igual a Bens (`organizarPorSetor` genérico usado por
   `organizarBens` e `organizarDesincorporados`; "Ordenar por" em B2 com onEdit; linha inteira do bem em vermelho claro `#fdecea`; data volta como data
   e caixinha Lançado é mantida). `linhasDes` pula títulos/linha 2. `migrarDesPorSetor` organiza uma vez. Testado com simulação do Sheets em Node (scratchpad org.cjs).
+- 2026-11-30d (SW v31, só app): Transferir relia a mesma plaqueta sem parar ("já está na lista") porque a câmera reabria sozinha → agora 1 leitura por toque.
+  Desincorporar: **sem campo Descrição** (aparecia enquanto digitava nº incompleto); bem precisa estar na planilha; "não encontrado" só com 6 dígitos/ao sair do campo;
+  **lupa = buscar bem pelo nome** (`escolherBem` em componentes.js; também em Transferir). `escolher` agora busca todas as palavras em qualquer ordem.
+  Pesquisa: **deslizar a linha para a esquerda (ou segurar ~0,5 s)** mostra Alterar / Transferir / Baixa (`ligarDeslize` em pesquisa.js; só bens ativos).
+  Só sintaxe/imports verificados. **Aguardando teste real.**

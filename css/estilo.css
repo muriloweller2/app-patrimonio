@@ -548,3 +548,20 @@ dialog.editor:not([open]) { display: none; }
 .transf li.transf--igual small { color: var(--cor-aviso); font-weight: 600; }
 .ficha__acoes { margin-top: 10px; }
 .ficha__acoes .botao { justify-content: center; }
+
+/* ── Pesquisa: deslizar a linha mostra as ações ── */
+.deslize { position: relative; overflow: hidden; }
+.lista button.deslize__frente {
+  position: relative; z-index: 1; background: var(--superficie);
+  transition: transform .2s ease; touch-action: pan-y; /* rolar na vertical continua normal */
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.deslize__acoes { position: absolute; inset: 0 0 0 auto; display: flex; }
+.deslize__acoes a {
+  width: 76px; display: grid; place-content: center; justify-items: center; gap: 4px;
+  color: #fff; font-size: 12px; font-weight: 600;
+}
+.deslize__acoes .ico { width: 22px; height: 22px; }
+.deslize__alterar { background: var(--cor-alterar); }
+.deslize__transferir { background: var(--cor-transferir); }
+.deslize__baixa { background: var(--cor-desincorporar); }

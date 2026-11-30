@@ -70,7 +70,9 @@ export async function render(el) {
     $('conta').textContent = !d.bens.length ? '' : `${achados.length} ${achados.length === 1 ? 'bem encontrado' : 'bens encontrados'}`
       + (achados.length > MAX ? ` · mostrando ${MAX}` : '');
     $('res').innerHTML = achados.slice(0, MAX).map((b, i) => `
-      <li><button type="button" data-i="${i}">
+      <li class="${desinc(b) ? '' : 'deslize'}">
+        ${desinc(b) ? '' : acoesDeslize(b)}
+        <button type="button" class="deslize__frente" data-i="${i}">
         <span>
           <strong>${esc(b.patrimonio)}${b.patrimonioAlt ? ` <small class="alt">alt. ${esc(b.patrimonioAlt)}</small>` : ''} · ${esc(b.descricao)}</strong>
           <small>${esc(b.localizacao || 'Sem setor')} · ${esc([b.grupo, b.subgrupo].filter(Boolean).join(' › '))}</small>
@@ -110,9 +112,11 @@ export async function render(el) {
   });
 
   $('res').addEventListener('click', (e) => {
+    if (deslize.acabouDeArrastar()) return;
     const b = e.target.closest('button[data-i]');
     if (b) mostrarBem(achados[Number(b.dataset.i)]);
   });
+  const deslize = ligarDeslize($('res'));
 
   // Câmera: lê a plaqueta (nº normal ou alternativo) e abre a ficha direto
   $('ler').onclick = async () => {
@@ -177,4 +181,67 @@ function mostrarBem(b, lido) {
     { ...b, foto: juntar(b.foto, b.fotosBaixa), documentos: juntar(b.documentos, b.termo) });
   dlg.addEventListener('close', () => dlg.remove());
   dlg.showModal();
+}
+
+// ── Deslizar a linha para o lado (ou segurar o dedo) mostra Alterar / Transferir / Desincorporar ──
+const acoesDeslize = (b) => {
+  const n = encodeURIComponent(b.patrimonio);
+  return `<div class="deslize__acoes">
+    <a href="#/alterar?n=${n}" class="deslize__alterar">${icone('editar')}<span>Alterar</span></a>
+    <a href="#/transferir?n=${n}" class="deslize__transferir">${icone('transferir')}<span>Transferir</span></a>
+    <a href="#/desincorporar?n=${n}" class="deslize__baixa">${icone('baixa')}<span>Baixa</span></a>
+  </div>`;
+};
+
+function ligarDeslize(lista) {
+  let item = null, frente = null, x0 = 0, y0 = 0, base = 0, dx = 0, arrastando = false, largura = 0, segurar = 0, arrastou = 0;
+  const posicao = (li, x) => { li.querySelector('.deslize__frente').style.transform = x ? `translateX(${x}px)` : ''; li.classList.toggle('deslize--aberto', x < 0); };
+  const fecharTodos = (exceto) => lista.querySelectorAll('.deslize--aberto').forEach((li) => li !== exceto && posicao(li, 0));
+  const abrir = (li) => { fecharTodos(li); posicao(li, -li.querySelector('.deslize__acoes').offsetWidth); navigator.vibrate?.(15); };
+
+  lista.addEventListener('pointerdown', (e) => {
+    item = e.target.closest('.deslize');
+    if (!item || e.target.closest('.deslize__acoes')) { item = null; return; }
+    frente = item.querySelector('.deslize__frente');
+    largura = item.querySelector('.deslize__acoes').offsetWidth;
+    x0 = e.clientX; y0 = e.clientY; dx = 0; arrastando = false;
+    base = item.classList.contains('deslize--aberto') ? -largura : 0;
+    // Segurar o dedo parado ~0,5 s também abre as opções
+    clearTimeout(segurar);
+    segurar = setTimeout(() => { if (item && !arrastando) { abrir(item); arrastou = Date.now(); item = null; } }, 500);
+  });
+  lista.addEventListener('pointermove', (e) => {
+    if (!item) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!arrastando) {
+      if (Math.abs(my) > 10) { clearTimeout(segurar); item = null; return; } // rolando a lista
+      if (Math.abs(mx) < 10) return;
+      arrastando = true; clearTimeout(segurar);
+      fecharTodos(item);
+      frente.style.transition = 'none';
+    }
+    dx = Math.min(0, Math.max(-largura - 20, base + mx));
+    frente.style.transform = `translateX(${dx}px)`;
+  });
+  const soltar = () => {
+    clearTimeout(segurar);
+    if (!item) return;
+    if (arrastando) {
+      frente.style.transition = '';
+      if (dx < -largura / 3) abrir(item); else posicao(item, 0);
+      arrastou = Date.now();
+    }
+    item = null;
+  };
+  lista.addEventListener('pointerup', soltar);
+  lista.addEventListener('pointercancel', soltar);
+  lista.addEventListener('contextmenu', (e) => e.target.closest('.deslize') && e.preventDefault()); // segurar não abre o menu do navegador
+  return {
+    // Toque logo depois de arrastar/segurar não abre a ficha; toque com uma linha aberta só fecha
+    acabouDeArrastar() {
+      if (Date.now() - arrastou < 400) return true;
+      if (lista.querySelector('.deslize--aberto')) { fecharTodos(); return true; }
+      return false;
+    },
+  };
 }
