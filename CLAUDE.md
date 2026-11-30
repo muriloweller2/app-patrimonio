@@ -213,3 +213,5 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
 - 2026-11-30m: Envio rápido: o lote só grava e responde; organizar Bens/Consulta/Por Setor/larguras virou ação "arrumar" (propriedade ARRUMAR), que o app chama depois de baixar a planilha, sem prender a tela. enviar() libera a tela antes de baixarDados. Script 2026-11-30e, app v40.
 - 2026-11-30n: Incorporar: Localização logo após Subgrupo. v41.
 - 2026-11-30o: Planilha sem coluna Hora; registros (Inc/Alt/Des/Transf) com Nº primeiro e Data por último (…, Lançado, ID oculto, Data). Cadastrado/Atualizado em só data. historicoDe por nome de coluna (devolve hora ''). ajustarLarguras calcula pelo conteúdo (cabeçalho quebra), limites 150/220/90. Consulta: histórico Movimento|Detalhe|Data. Migração única migrarSemHora (MIGRACAO_SEM_HORA). Script 2026-11-30f.
+
+- 2026-11-30p: migrarSemHora refeita (flag MIGRACAO_SEM_HORA2): moveColumns falhava; agora insere coluna no fim + copyTo + deleteColumn. Detecta formato antigo pelos dados (data em A, hora em B). configurarPlanilha não congela 1 linha em Bens/Desincorporações.

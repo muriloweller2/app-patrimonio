@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-30f';
+const VERSAO_SCRIPT = '2026-11-30g';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -886,18 +886,31 @@ function ajustarLarguras(sh, linhaCab) {
  */
 function migrarSemHora() {
   const props = PropertiesService.getScriptProperties();
-  if (props.getProperty('MIGRACAO_SEM_HORA') === 'feito') return;
+  if (props.getProperty('MIGRACAO_SEM_HORA2') === 'feito') return; // 2ª tentativa: a 1ª (moveColumns) falhava
   const ss = planilha();
+  const ehData = (v) => /^\d{2}\/\d{2}\/\d{4}/.test(texto(v));
+  const ehHora = (v) => /^\d{1,2}:\d{2}/.test(texto(v));
   [ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF].forEach(nome => {
     const sh = ss.getSheetByName(nome);
     if (!sh || sh.getLastColumn() < 2) return;
-    const ordem = nome === ABAS.DES ? texto(sh.getRange('B2').getDisplayValue()) : ''; // "Ordenar por" escolhido
-    let cab = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
-    if (cab.indexOf('Hora') >= 0) sh.deleteColumn(cab.indexOf('Hora') + 1);
-    cab = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
-    const iData = cab.indexOf('Data');
-    if (iData >= 0 && iData !== cab.length - 1) sh.moveColumns(sh.getRange(1, iData + 1, 1, 1), cab.length + 1);
     const novo = CABECALHOS[nome];
+    const cab = () => sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(texto);
+    // Olha os DADOS (não só o cabeçalho): linhas no formato antigo têm data na coluna A e hora na B
+    const ab = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues() : [];
+    const dataEmA = ab.some(r => ehData(r[0]));
+    const horaEmB = ab.some(r => ehHora(r[1]));
+    const ordem = nome === ABAS.DES ? texto(sh.getRange('B2').getDisplayValue()) : ''; // "Ordenar por" escolhido
+    let iHora = cab().indexOf('Hora');
+    if (iHora < 0 && dataEmA && horaEmB) iHora = 1;
+    if (iHora >= 0) sh.deleteColumn(iHora + 1);
+    const iData = dataEmA ? 0 : cab().indexOf('Data');
+    const fim = novo.length; // a Data vai para a última coluna
+    if (iData >= 0 && iData !== fim - 1) {
+      // Nova coluna no fim, copia a Data (com formato) e apaga a antiga
+      sh.insertColumnAfter(fim); // sem a Hora, a aba antiga tem exatamente `fim` colunas
+      sh.getRange(1, iData + 1, sh.getMaxRows(), 1).copyTo(sh.getRange(1, fim + 1, sh.getMaxRows(), 1));
+      sh.deleteColumn(iData + 1);
+    }
     sh.getRange(1, 1, 1, novo.length).setValues([novo]).setFontWeight('bold').setBackground('#1f4e5f').setFontColor('#ffffff');
     if (ORDENS_BENS[ordem]) sh.getRange('B2').setValue(ordem);
     sh.hideColumns(novo.indexOf('ID') + 1);
@@ -916,7 +929,7 @@ function migrarSemHora() {
   const cons = ss.getSheetByName(ABAS.CONSULTA);
   if (cons) larguraConsulta(cons);
   atualizarVisoes(ss);
-  props.setProperty('MIGRACAO_SEM_HORA', 'feito');
+  props.setProperty('MIGRACAO_SEM_HORA2', 'feito');
 }
 
 /** Ajustes em planilhas já em uso. Roda uma vez sozinho (no próximo envio do app). */
@@ -1029,7 +1042,7 @@ function configurarPlanilha() {
     const sh = ss.getSheetByName(nome) || ss.insertSheet(nome);
     sh.getRange(1, 1, 1, cab.length).setValues([cab])
       .setFontWeight('bold').setBackground('#1f4e5f').setFontColor('#ffffff');
-    sh.setFrozenRows(1);
+    if (nome !== ABAS.BENS && nome !== ABAS.DES) sh.setFrozenRows(1); // essas duas têm a linha "Ordenar por" (2 fixas)
     // Textos que não podem virar número (zeros à esquerda): nº patrimônio e códigos
     const colsTexto = cab.map((c, i) => (/^(Nº|Cód|Código|ID)/.test(c) ? i + 1 : 0)).filter(Boolean);
     colsTexto.forEach(c => sh.getRange(2, c, sh.getMaxRows() - 1, 1).setNumberFormat('@'));
