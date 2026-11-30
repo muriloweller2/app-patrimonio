@@ -178,3 +178,7 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
      Mudar a Localização pela tela Alterar também grava uma linha em Transferências (motivo "Alterado na tela Alterar"). Consulta mostra transferências no histórico.
   Início: Incorporar / Alterar (→ Pesquisa) / Transferir / Desincorporar; ficha da Pesquisa: Alterar + Transferir + Desincorporar; desincorporado mostra motivo e "Abrir pasta no Drive".
   Testes: só sintaxe/imports (node) e tempo do scanner (~1 s no PC para 2480 px). **Telas e Apps Script não testados de verdade. Aguardando teste real.**
+- 2026-11-30c (Codigo.gs `2026-11-30c`, SW v30): Desincorporar pedia Descrição sempre → bug de CSS (`.campo {display:grid}` vencia o `hidden`); corrigido
+  (`.campo[hidden], .bem-achado[hidden]`). **Aba Desincorporações organizada por setor** igual a Bens (`organizarPorSetor` genérico usado por
+  `organizarBens` e `organizarDesincorporados`; "Ordenar por" em B2 com onEdit; linha inteira do bem em vermelho claro `#fdecea`; data volta como data
+  e caixinha Lançado é mantida). `linhasDes` pula títulos/linha 2. `migrarDesPorSetor` organiza uma vez. Testado com simulação do Sheets em Node (scratchpad org.cjs).

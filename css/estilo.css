@@ -238,7 +238,7 @@ textarea.entrada { resize: vertical; min-height: 70px; }
   background: color-mix(in srgb, var(--cor-aviso) 16%, var(--superficie));
 }
 .aviso-campo .ico { width: 18px; height: 18px; flex: none; color: var(--cor-aviso); }
-.aviso-campo[hidden] { display: none; }
+.aviso-campo[hidden], .campo[hidden], .bem-achado[hidden] { display: none; }
 .aviso-campo--erro { background: color-mix(in srgb, var(--cor-desincorporar) 16%, var(--superficie)); }
 .aviso-campo--erro .ico { color: var(--cor-desincorporar); }
 

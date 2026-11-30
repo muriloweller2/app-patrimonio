@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-30b';
+const VERSAO_SCRIPT = '2026-11-30c';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -99,12 +99,14 @@ function processar(req) {
     migrarDocumentos(); // antes de migrarDesincorporados, que reescreve a aba Bens
     migrarBaixas();
     migrarDesincorporados();
+    migrarDesPorSetor();
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
     // Se mexeu em bens, atualiza as abas Consulta e Por Setor e acerta a largura das colunas
     if (ops.some(o => ['incorporar', 'alterar', 'desincorporar', 'transferir'].includes(o.action))) {
       try {
         organizarBens(planilha());
+        if (ops.some(o => o.action === 'desincorporar')) organizarDesincorporados(planilha());
         atualizarVisoes(planilha());
         [ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF].forEach(n => ajustarLarguras(aba(n)));
       } catch (err) { /* não impede o envio */ }
@@ -320,7 +322,7 @@ function lerDados() {
     return o;
   });
   // Desincorporados (com todas as informações) também aparecem na Pesquisa do app
-  const des = linhasComFoto(aba(ABAS.DES));
+  const des = linhasDes(aba(ABAS.DES));
   const cabDes = CABECALHOS[ABAS.DES];
   const jaTem = new Set(ativos.map(b => chaveNum(b.patrimonio)));
   const baixados = des.filter(r => r[2] && !jaTem.has(chaveNum(r[2]))).map(r => {
@@ -585,62 +587,111 @@ const ORDENS_BENS = {
 };
 const COR_SETOR = '#fff2cc';
 
-/**
- * Reescreve a aba Bens: setores em ordem alfabética, cada um com título, seus bens e uma linha amarela no fim,
- * e uma linha em branco entre setores. Dentro do setor, ordena pelo que estiver em "Ordenar por" (B2).
- * Lê os bens da própria aba, então mudanças feitas à mão nas linhas dos bens são mantidas.
- */
+const COR_DESINCORPORADO = '#fdecea'; // vermelho bem claro: linha inteira do bem desincorporado
+
+/** Reescreve a aba Bens agrupada por setor (bens ativos). */
 function organizarBens(ss) {
   ss = ss || planilha();
   const sh = ss.getSheetByName(ABAS.BENS);
   if (!sh) return;
   const cab = CABECALHOS[ABAS.BENS];
-  const L = cab.length;
   const iStatus = cab.indexOf('Status');
-  const iLocal = cab.indexOf('Localização');
-  const bens = linhasBens(ss).filter(r => r[iStatus] !== 'DESINCORPORADO').map(r => r.slice(0, L));
+  const bens = linhasBens(ss).filter(r => r[iStatus] !== 'DESINCORPORADO').map(r => r.slice(0, cab.length));
+  organizarPorSetor(sh, cab, bens, { base: 0, dica: '← como ordenar os bens dentro de cada setor' });
+}
+
+/** Linhas de Desincorporações que são registros de bem (pula "Ordenar por", títulos de setor e linhas em branco). */
+function linhasDes(sh) {
+  return linhasComFoto(sh).filter(r => texto(r[2]) && r[0] !== 'Ordenar por:');
+}
+
+/** Reescreve a aba Desincorporações do mesmo jeito que Bens, com a linha de cada bem em vermelho claro. */
+function organizarDesincorporados(ss) {
+  ss = ss || planilha();
+  const sh = ss.getSheetByName(ABAS.DES);
+  if (!sh) return;
+  const cab = CABECALHOS[ABAS.DES];
+  const iData = 0, iLanc = cab.indexOf(LANCADO);
+  const regs = linhasDes(sh).map(r => r.slice(0, cab.length));
+  organizarPorSetor(sh, cab, regs, {
+    base: 2, // Data e Hora vêm antes dos campos do bem
+    dica: '← como ordenar os bens desincorporados dentro de cada setor',
+    corBem: COR_DESINCORPORADO,
+    colData: iData,
+    colCheck: iLanc,
+    converter: (r) => r.map((v, j) => (j === iData ? dataDeTexto(v) : j === iLanc ? /^(TRUE|VERDADEIRO)$/i.test(v) : fixo(v))),
+  });
+}
+
+/** "30/11/2026" → data do Sheets (número de série); outro texto fica como está. */
+function dataDeTexto(v) {
+  const m = String(v || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return fixo(v);
+  return (Date.UTC(+m[3], +m[2] - 1, +m[1]) - Date.UTC(1899, 11, 30)) / 86400000;
+}
+
+const colLetra = (i) => (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + (i % 26));
+
+/**
+ * Reescreve a aba agrupada por setor: setores em ordem alfabética, cada um com título amarelo, seus bens,
+ * uma linha amarela no fim e uma linha em branco entre setores. Dentro do setor, ordena pelo "Ordenar por" (B2).
+ * Lê os dados da própria aba, então mudanças feitas à mão nas linhas dos bens são mantidas.
+ * o.base = coluna (0 = A) do Nº de Patrimônio; o.corBem = fundo das linhas de bem;
+ * o.colData / o.colCheck = coluna de data e de caixinha (Lançado no Wareline); o.converter = como regravar cada linha.
+ */
+function organizarPorSetor(sh, cab, dados, o) {
+  const L = cab.length;
+  const campo = (k) => o.base + CAMPOS.findIndex(c => c[0] === k);
+  const iLocal = campo('localizacao');
 
   // Linha 2: escolha da ordem
   let ordem = texto(sh.getRange('B2').getDisplayValue());
   if (!ORDENS_BENS[ordem]) ordem = 'Descrição';
-  const idx = (k) => CAMPOS.findIndex(c => c[0] === k);
-  const chaves = ORDENS_BENS[ordem].map(idx);
+  const chaves = ORDENS_BENS[ordem].map(campo);
   const cmp = (a, b) => String(a).localeCompare(String(b), 'pt-BR', { sensitivity: 'base', numeric: true });
 
   // Agrupa por setor (sem diferenciar maiúsculas); "SEM SETOR" fica por último
   const grupos = {};
-  bens.forEach(r => {
+  dados.forEach(r => {
     const k = texto(r[iLocal]).toUpperCase() || '~SEM SETOR';
     (grupos[k] = grupos[k] || []).push(r);
   });
   const setores = Object.keys(grupos).sort(cmp);
+  const converter = o.converter || ((r) => r.map(fixo));
 
   const vazio = () => new Array(L).fill('');
   const linhas = [vazio()]; // linha 3 em branco
-  const titulos = [], amarelas = [];
+  const titulos = [], amarelas = [], deBem = [];
   setores.forEach(k => {
     const t = vazio(); t[0] = k === '~SEM SETOR' ? 'SEM SETOR' : k;
     titulos.push(3 + linhas.length); linhas.push(t);
     grupos[k].sort((a, b) => {
       for (const c of chaves) { const d = cmp(a[c], b[c]); if (d) return d; }
-      return cmp(a[0], b[0]);
-    }).forEach(r => linhas.push(r.map(fixo)));
+      return cmp(a[o.base], b[o.base]);
+    }).forEach(r => { deBem.push(3 + linhas.length); linhas.push(converter(r)); });
     amarelas.push(3 + linhas.length); linhas.push(vazio());
     linhas.push(vazio());
   });
 
-  // Limpa da linha 2 para baixo (na 1ª vez a linha 2 ainda tem um bem do formato antigo) e escreve tudo de uma vez
+  // Limpa da linha 2 para baixo (cores, caixinhas e listas antigas) e escreve tudo de uma vez
   const fim = Math.max(sh.getLastRow(), 3);
-  sh.getRange(2, 1, fim - 1, sh.getMaxColumns()).clear();
+  sh.getRange(2, 1, fim - 1, sh.getMaxColumns()).clear().clearDataValidations();
   const precisa = 2 + linhas.length;
   if (sh.getMaxRows() < precisa) sh.insertRowsAfter(sh.getMaxRows(), precisa - sh.getMaxRows());
   sh.getRange(3, 1, linhas.length, L).setValues(linhas);
 
-  const a1 = (r) => 'A' + r + ':' + String.fromCharCode(64 + L) + r;
+  const a1 = (r) => 'A' + r + ':' + colLetra(L - 1) + r;
   if (titulos.length) sh.getRangeList(titulos.map(a1)).setBackground(COR_SETOR).setFontWeight('bold');
   if (amarelas.length) sh.getRangeList(amarelas.map(a1)).setBackground(COR_SETOR);
+  if (o.corBem && deBem.length) sh.getRangeList(deBem.map(a1)).setBackground(o.corBem);
+  if (o.colData >= 0) sh.getRange(3, o.colData + 1, linhas.length, 1).setNumberFormat('dd/mm/yyyy');
+  if (o.colCheck >= 0 && deBem.length) {
+    // insertCheckboxes desmarca tudo: depois regrava o que estava marcado
+    sh.getRangeList(deBem.map(r => colLetra(o.colCheck) + r)).insertCheckboxes();
+    sh.getRange(3, o.colCheck + 1, linhas.length, 1).setValues(linhas.map(r => [r[o.colCheck]]));
+  }
 
-  // Fotos e documentos como links ("FOTO 1 · FOTO 2"), uma chamada por coluna
+  // Fotos, documentos, termo e pasta como links ("FOTO 1 · FOTO 2"), uma chamada por coluna
   Object.keys(COLS_LINK).forEach(nome => {
     const col = cab.indexOf(nome);
     if (col < 0) return;
@@ -651,7 +702,7 @@ function organizarBens(ss) {
   sh.getRange('A2').setValue('Ordenar por:').setFontWeight('bold');
   sh.getRange('B2').setValue(ordem).setFontWeight('bold').setBackground('#fff3c4')
     .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(Object.keys(ORDENS_BENS), true).setAllowInvalid(false).build());
-  sh.getRange('C2').setValue('← como ordenar os bens dentro de cada setor').setFontColor('#888888');
+  sh.getRange('C2').setValue(o.dica).setFontColor('#888888');
   sh.setFrozenRows(2);
 
   ajustarLarguras(sh);
@@ -660,6 +711,7 @@ function organizarBens(ss) {
 
 function organizarBensMenu() {
   organizarBens(SpreadsheetApp.getActiveSpreadsheet());
+  organizarDesincorporados(SpreadsheetApp.getActiveSpreadsheet());
 }
 
 /**
@@ -878,13 +930,21 @@ function migrarBaixas() {
   props.setProperty('MIGRACAO_BAIXA', 'feito');
 }
 
+/** Primeira organização da aba Desincorporações por setor. Roda uma vez. */
+function migrarDesPorSetor() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_DES_SETOR') === 'feito') return;
+  organizarDesincorporados(planilha());
+  props.setProperty('MIGRACAO_DES_SETOR', 'feito');
+}
+
 // ───────────────────────── Configuração (rodar uma vez) ─────────────────────────
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Patrimônio')
     .addItem('Configurar planilha', 'configurarPlanilha')
     .addItem('Atualizar Consulta e Por Setor', 'atualizarVisoesMenu')
-    .addItem('Organizar aba Bens por setor', 'organizarBensMenu')
+    .addItem('Organizar Bens e Desincorporações por setor', 'organizarBensMenu')
     .addItem('Mostrar abas de cadastro', 'mostrarCadastros')
     .addItem('Mostrar token do app', 'mostrarToken')
     .addToUi();
@@ -899,6 +959,7 @@ function configurarPlanilha() {
   migrarDocumentos();
   migrarBaixas();
   migrarDesincorporados();
+  migrarDesPorSetor();
 
   Object.keys(CABECALHOS).forEach(nome => {
     const cab = CABECALHOS[nome];
@@ -982,6 +1043,7 @@ function onEdit(e) {
   if (!e) return;
   const nome = e.range.getSheet().getName();
   if (nome === ABAS.BENS && e.range.getA1Notation() === 'B2') return organizarBens(e.source);
+  if (nome === ABAS.DES && e.range.getA1Notation() === 'B2') return organizarDesincorporados(e.source);
   if (e.range.getA1Notation() !== 'B1') return;
   if (nome === ABAS.CONSULTA) preencherConsulta(e.source);
   if (nome === ABAS.SETOR) preencherPorSetor(e.source);
