@@ -200,3 +200,5 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
 - 2026-11-30g (SW v34, só app): sugestões do nº ao digitar (`resolverNumero(d, n, final)`): **começa com 0** = nº completo → nada até o 3º dígito, depois lista
   os que COMEÇAM assim, acha de vez com 6 dígitos; **começa com 1–9** = já no 1º dígito lista os que começam assim (sem zeros), com 4+ acha exato (1733=001733)
   ou os que TERMINAM assim. Lista mostra até 6 + total. Transferir: "x" no nº e no motivo (`botoesLimpar`); nº lido pela câmera fica no campo com o cartão do bem.
+- 2026-11-30h (SW v35, só app): Transferir na ordem **Data → Bens → Destino → Motivo**; ao tocar Transferir, o nº que está no campo (digitado sem tocar +)
+  entra na lista sozinho (ou bloqueia com aviso se não pode); campo limpo após transferir.

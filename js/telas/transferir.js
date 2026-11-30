@@ -17,20 +17,10 @@ export async function render(el) {
   const inicial = new URLSearchParams(location.hash.split('?')[1] || '').get('n') || '';
   el.innerHTML = `
     <h2>Transferir</h2>
-    <p class="sub">Escolha o setor de destino e adicione os bens. <span class="obrig">*</span> obrigatório</p>
+    <p class="sub">Adicione os bens, escolha o setor de destino e o motivo, na ordem que quiser. <span class="obrig">*</span> obrigatório</p>
 
     <form id="form" class="cartao" novalidate autocomplete="off">
       ${campoDataHtml('data')}
-      <div class="campo" data-campo="destino">
-        <label for="destino">Setor de destino <span class="obrig">*</span></label>
-        <button type="button" class="entrada seletor" id="destino">
-          <span class="seletor__valor" data-vazio="Escolher setor"></span>${icone('busca')}
-        </button>
-      </div>
-      <div class="campo" data-campo="motivo">
-        <label for="motivo">Motivo <span class="obrig">*</span></label>
-        <textarea class="entrada" id="motivo" rows="2" placeholder="Ex.: remanejamento, reforma do setor"></textarea>
-      </div>
       <div class="campo" data-campo="bens">
         <label for="numero">Bens <span class="obrig">*</span> <small class="dica">nº, plaqueta ou lupa (nome)</small></label>
         <div class="com-botao">
@@ -41,6 +31,16 @@ export async function render(el) {
         </div>
         <div id="aviso" class="aviso-numero" hidden></div>
         <ul class="transf" id="lista"></ul>
+      </div>
+      <div class="campo" data-campo="destino">
+        <label for="destino">Setor de destino <span class="obrig">*</span></label>
+        <button type="button" class="entrada seletor" id="destino">
+          <span class="seletor__valor" data-vazio="Escolher setor"></span>${icone('busca')}
+        </button>
+      </div>
+      <div class="campo" data-campo="motivo">
+        <label for="motivo">Motivo <span class="obrig">*</span></label>
+        <textarea class="entrada" id="motivo" rows="2" placeholder="Ex.: remanejamento, reforma do setor"></textarea>
       </div>
       <button class="botao botao--bloco botao--alterar botao--grande" type="submit" id="salvar"></button>
     </form>
@@ -137,6 +137,16 @@ export async function render(el) {
 
   $('form').onsubmit = async (e) => {
     e.preventDefault();
+    // Nº digitado/lido que ainda não entrou na lista (não tocou no +): entra agora
+    const noCampo = $('numero').value.trim();
+    if (noCampo) {
+      const { sit } = await conferir(true);
+      const jaNaLista = sit?.bem && itens.some((x) => chaveNum(x.patrimonio) === chaveNum(sit.bem.patrimonio));
+      if (!jaNaLista && !(await adicionar(noCampo, true))) {
+        campo('bens').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return toast('Confira o nº no campo: ele não pode ser transferido', 'erro');
+      }
+    }
     const faltando = [['destino', !destino], ['motivo', !$('motivo').value.trim()], ['bens', !itens.length]]
       .filter(([, f]) => f).map(([id]) => id);
     el.querySelectorAll('.invalido').forEach((c) => c.classList.remove('invalido'));
@@ -158,6 +168,7 @@ export async function render(el) {
     await db.gravar('kv', destino, 'ultimaLocalizacao');
     const qtd = itens.length;
     itens.length = 0; // destino, motivo e data continuam (vários bens do mesmo remanejamento)
+    porNoCampo('');
     desenhar();
     $('salvar').disabled = false;
     const { pendentes } = await estado();
