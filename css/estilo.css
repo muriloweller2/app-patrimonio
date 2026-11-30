@@ -615,3 +615,16 @@ dialog.editor:not([open]) { display: none; }
 }
 .aviso-numero__op--des { opacity: .75; }
 .aviso-numero__op--des em { color: var(--cor-desincorporar); font-style: normal; font-weight: 600; }
+
+/* Pendências por dia */
+.fila-dia { margin-top: 18px; }
+.fila-dia h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 16px; }
+.fila-dia h3 .ico { width: 18px; height: 18px; color: var(--texto-suave); }
+.fila-dia h3 small { margin-left: auto; font-weight: 500; color: var(--texto-suave); font-size: 13px; }
+.fila-dia .lista--fila { margin-top: 8px; }
+.fila-dia--antigo h3, .fila-dia--antigo h3 .ico { color: var(--cor-aviso); }
+.fila-dia__aviso { margin: 0; font-size: 13px; color: var(--cor-aviso); font-weight: 600; }
+.lista__acoes--um { grid-template-columns: 1fr; justify-items: end; }
+.lista__acoes--um .botao { width: auto; padding: 0 16px; }
+.botao--cancelar { color: var(--cor-desincorporar); }
+.botao--cancelar .ico { width: 18px; height: 18px; }

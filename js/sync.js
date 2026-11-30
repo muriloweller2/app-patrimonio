@@ -60,6 +60,7 @@ async function baixarDados() {
   const r = await chamar('dados');
   if (!r.ok) return false;
   const { ok, id, ...dados } = r;
+  await db.gravar('kv', structuredClone(dados), 'base'); // planilha "pura": permite cancelar itens da fila sem internet
   // Só o que ainda espera envio; o que a planilha recusou não conta como cadastrado
   const resto = (await db.todos('fila')).filter((o) => o.estado !== 'erro').sort((a, b) => a.criado - b.criado);
   resto.forEach((op) => aplicarLocal(dados, op));
@@ -130,10 +131,21 @@ export async function situacaoDe(id) {
   return { enviado: false, erro: op.estado === 'erro' ? op.erro : null };
 }
 
-export async function descartar(id) {
-  await db.apagar('fila', id);
-  await db.apagar('historico', id);
+/** Cancela itens da fila: não vão mais para a planilha e a mudança some do celular (refaz a cópia local sem eles). */
+export async function descartar(...ids) {
+  for (const id of ids) {
+    await db.apagar('fila', id);
+    await db.apagar('historico', id);
+  }
+  const base = await db.ler('kv', 'base');
+  if (base) {
+    const dados = structuredClone(base);
+    const resto = (await db.todos('fila')).filter((o) => o.estado !== 'erro').sort((a, b) => a.criado - b.criado);
+    resto.forEach((op) => aplicarLocal(dados, op));
+    await gravarDados(dados);
+  }
   avisar();
+  recarregarDados(); // com internet, confere com a planilha (sem esperar)
 }
 
 export async function tentarDeNovo(id) {

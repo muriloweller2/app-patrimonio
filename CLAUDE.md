@@ -202,3 +202,6 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   ou os que TERMINAM assim. Lista mostra até 6 + total. Transferir: "x" no nº e no motivo (`botoesLimpar`); nº lido pela câmera fica no campo com o cartão do bem.
 - 2026-11-30h (SW v35, só app): Transferir na ordem **Data → Bens → Destino → Motivo**; ao tocar Transferir, o nº que está no campo (digitado sem tocar +)
   entra na lista sozinho (ou bloqueia com aviso se não pode); campo limpo após transferir.
+- 2026-11-30i (SW v36, só app): **Pendências separadas por dia** em que foi feito (Hoje / Ontem / dia da semana + "há N dias", mais antigo em cima, em laranja)
+  e botão **Cancelar em cada item** (`descartar(...ids)`): cancelar incorporação/alteração também cancela os itens seguintes do mesmo bem (com confirmação).
+  `baixarDados` guarda a planilha pura em kv `base` → cancelar refaz a cópia local sem internet (base + fila restante). Só sintaxe verificada. **Aguardando teste real.**
