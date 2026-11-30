@@ -151,8 +151,10 @@ function mostrarBem(b, lido) {
     ['Grupo', b.grupo], ['Subgrupo', b.subgrupo], ['Descrição', b.descricao],
     ['Marca', b.marca], ['Modelo', b.modelo], ['Nº de Série', b.serie], ['Especificação', b.especificacao],
     ['Situação', b.situacao], ['Doação', b.doacao], ['Localização', b.localizacao],
-    ['Cadastrado em', b.cadastradoEm], ['Atualizado em', b.atualizadoEm],
+    ['Cadastrado em', b.cadastradoEm], desinc(b) ? ['Desincorporado em', b.desincorporadoEm || b.atualizadoEm] : ['Atualizado em', b.atualizadoEm],
+    ['Motivo da baixa', b.motivo],
   ].filter(([, v]) => v);
+  const n = encodeURIComponent(b.patrimonio);
   const dlg = abrirFolha(`${topo(`Nº ${b.patrimonio}`)}
     <div class="ficha">
       <div class="ficha__fotos" hidden></div>
@@ -161,10 +163,18 @@ function mostrarBem(b, lido) {
       <dl>${linhas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
       <ul class="docs" hidden></ul>
     </div>
-    ${desinc(b) ? '' : `<a class="botao botao--bloco" href="#/alterar?n=${encodeURIComponent(b.patrimonio)}" data-alterar>${icone('editar')} Alterar</a>`}`);
-  dlg.querySelector('[data-alterar]')?.addEventListener('click', () => dlg.close());
-  // Fotos no alto (deslizar; tocar amplia) e documentos no fim
-  mostrarAnexos(dlg.querySelector('.ficha__fotos'), dlg.querySelector('.docs'), b);
+    ${desinc(b)
+    ? (b.pasta ? `<a class="botao botao--sec botao--bloco" href="${esc(b.pasta)}" target="_blank" rel="noopener">${icone('documento')} Abrir pasta no Drive</a>` : '')
+    : `<a class="botao botao--bloco" href="#/alterar?n=${n}" data-ir>${icone('editar')} Alterar</a>
+      <div class="duas-colunas ficha__acoes">
+        <a class="botao botao--sec" href="#/transferir?n=${n}" data-ir>${icone('transferir')} Transferir</a>
+        <a class="botao botao--perigo" href="#/desincorporar?n=${n}" data-ir>${icone('baixa')} Desincorporar</a>
+      </div>`}`);
+  dlg.querySelectorAll('[data-ir]').forEach((a) => a.addEventListener('click', () => dlg.close()));
+  // Fotos no alto (deslizar; tocar amplia) e documentos no fim (desincorporado: junta as fotos e o termo da baixa)
+  const juntar = (...v) => v.filter(Boolean).join(' ');
+  mostrarAnexos(dlg.querySelector('.ficha__fotos'), dlg.querySelector('.docs'),
+    { ...b, foto: juntar(b.foto, b.fotosBaixa), documentos: juntar(b.documentos, b.termo) });
   dlg.addEventListener('close', () => dlg.remove());
   dlg.showModal();
 }

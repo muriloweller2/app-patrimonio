@@ -59,7 +59,7 @@ Situação (valores pendentes), Incorporado por doação (sim/não), Localizaç�
 
 ## API do Apps Script
 POST (text/plain, JSON) `{token, action, ...}` ou `{token, action:'lote', ops:[...]}`. GET aceita o mesmo via query (usado no ping).
-Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alterar {id,quando,data?,anterior,bem,fotos?,docs?}`, `desincorporar {id,quando,data?,patrimonio,descricao}`,
+Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alterar {id,quando,data?,anterior,bem,fotos?,docs?}`, `desincorporar {id,quando,data?,patrimonio,descricao,motivo,fotos?,docs?}`, `transferir {id,quando,data?,patrimonio,destino,motivo}`,
 `salvarGrupo/excluirGrupo`, `salvarSubgrupo/excluirSubgrupo`, `salvarLocal/excluirLocal` (salvar aceita `anterior` = chave antiga para renomear).
 `fotos = [{base64, mime}]` → pasta "Patrimônio - Fotos"; `docs = [{base64, mime:'application/pdf', paginas}]` → pasta "Patrimônio - Documentos".
 `bem.foto`/`bem.documentos` = links do Drive separados por espaço (na alteração: os que ficam; os novos são somados). `foto` única (app antigo) ainda é aceita.
@@ -162,3 +162,19 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   Fila: `alterarBem(anterior, bem, fotos, docs, data)` junta numa operação pendente do mesmo bem; pacotes de envio por tamanho (~4 MB); timeout da API 90 s.
   Testes: Node (detecção da folha erro ≤ 4 px, endireitar/realçar ~0,3 s no PC, PDF com estrutura válida, sintaxe e imports). **Telas não testadas no navegador**
   (o servidor local foi bloqueado e o Chrome headless não roda módulos abertos do disco). **Aguardando teste real.**
+
+- 2026-11-30b (Codigo.gs `2026-11-30b`, SW v29) — pedidos do usuário:
+  1. **Scanner ilegível** (claro demais + borrado). Causa provável: `takePhoto({fillLightMode:'off'})` recusado em muitos celulares → caía no quadro do vídeo 1080p.
+     Agora `fotoCheia()` pede a resolução máxima do sensor (getPhotoCapabilities), LADO_FOTO 3600, página 2480 px (~300 dpi), JPEG 0.8;
+     `realcar` novo: nitidez (máscara de desfoque) + fundo com máximo dos vizinhos + curva que escurece a tinta (papel ≥ 0,88 = branco).
+     Testado em Node com a certidão do usuário "piorada" (scratchpad cmp.png): bem mais escuro e nítido que o antigo. **No celular: aguardando teste.**
+  2. **Desincorporar** (`js/telas/desincorporar.js`, `#/desincorporar?n=`): data, nº (leitor; mostra o bem, bloqueia se já desincorporado,
+     pede descrição se não está na planilha), **Motivo (texto livre, obrigatório)**, fotos da baixa, termo escaneado. Planilha: Desincorporações ganha
+     `Motivo, Fotos da baixa, Termo, Pasta` antes de Lançado (`EXTRAS_DES`, `migrarBaixas` flag `MIGRACAO_BAIXA`). Drive: pasta
+     "Patrimônio - Desincorporados / NUM - DESCRIÇÃO" com fotos/documentos da incorporação **movidos** (link não muda) + fotos `_BAIXA_` e termo `_TERMO_`.
+     `acharDesincorporado` também olha o nº alternativo. Bem desincorporado não pode ser alterado (tela Alterar bloqueia) nem transferido.
+  3. **Transferir** (`js/telas/transferir.js`, `#/transferir?n=`): **vários bens de uma vez** (destino + motivo obrigatório + data; nº digitado ou câmera que reabre
+     após cada leitura). Aba nova **Transferências** [Data, Hora, Nº, Descrição, Setor de origem, Setor de destino, Motivo, Lançado, ID].
+     Mudar a Localização pela tela Alterar também grava uma linha em Transferências (motivo "Alterado na tela Alterar"). Consulta mostra transferências no histórico.
+  Início: Incorporar / Alterar (→ Pesquisa) / Transferir / Desincorporar; ficha da Pesquisa: Alterar + Transferir + Desincorporar; desincorporado mostra motivo e "Abrir pasta no Drive".
+  Testes: só sintaxe/imports (node) e tempo do scanner (~1 s no PC para 2480 px). **Telas e Apps Script não testados de verdade. Aguardando teste real.**

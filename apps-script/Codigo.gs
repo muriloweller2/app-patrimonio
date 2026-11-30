@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-30';
+const VERSAO_SCRIPT = '2026-11-30b';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -11,6 +11,7 @@ const ABAS = {
   INC: 'Incorporações',
   ALT: 'Alterações',
   DES: 'Desincorporações',
+  TRANSF: 'Transferências',
   CONSULTA: 'Consulta',
   SETOR: 'Por Setor',
   GRUPOS: 'Grupos',
@@ -39,12 +40,15 @@ const CAMPOS = [
 const ROTULOS = CAMPOS.map(c => c[1]);
 const SITUACOES = ['ÓTIMO', 'BOM', 'REGULAR', 'RUIM', 'PÉSSIMO'];
 const LANCADO = 'Lançado no Wareline';
+// Desincorporações: depois dos campos do bem, o motivo, as fotos e o termo da baixa e a pasta do bem no Drive
+const EXTRAS_DES = ['Motivo', 'Fotos da baixa', 'Termo', 'Pasta'];
 
 const CABECALHOS = {
   [ABAS.BENS]: [...ROTULOS, 'Status', 'Cadastrado em', 'Atualizado em'],
   [ABAS.INC]: ['Data', 'Hora', ...ROTULOS, LANCADO, 'ID'],
   [ABAS.ALT]: ['Data', 'Hora', 'Nº Patrimônio', 'Descrição', 'Campo', 'Valor anterior', 'Novo valor', LANCADO, 'ID'],
-  [ABAS.DES]: ['Data', 'Hora', ...ROTULOS, LANCADO, 'ID'],
+  [ABAS.DES]: ['Data', 'Hora', ...ROTULOS, ...EXTRAS_DES, LANCADO, 'ID'],
+  [ABAS.TRANSF]: ['Data', 'Hora', 'Nº Patrimônio', 'Descrição', 'Setor de origem', 'Setor de destino', 'Motivo', LANCADO, 'ID'],
   [ABAS.GRUPOS]: ['Nome'],
   [ABAS.SUBGRUPOS]: ['Grupo', 'Nome'],
   [ABAS.LOCAIS]: ['Nome'],
@@ -93,15 +97,16 @@ function processar(req) {
     migrarPlanilha();
     migrarFotos();
     migrarDocumentos(); // antes de migrarDesincorporados, que reescreve a aba Bens
+    migrarBaixas();
     migrarDesincorporados();
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
     // Se mexeu em bens, atualiza as abas Consulta e Por Setor e acerta a largura das colunas
-    if (ops.some(o => ['incorporar', 'alterar', 'desincorporar'].includes(o.action))) {
+    if (ops.some(o => ['incorporar', 'alterar', 'desincorporar', 'transferir'].includes(o.action))) {
       try {
         organizarBens(planilha());
         atualizarVisoes(planilha());
-        [ABAS.INC, ABAS.ALT, ABAS.DES].forEach(n => ajustarLarguras(aba(n)));
+        [ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF].forEach(n => ajustarLarguras(aba(n)));
       } catch (err) { /* não impede o envio */ }
     }
     return req.action === 'lote' ? { ok: true, versao: VERSAO_SCRIPT, resultados } : resultados[0];
@@ -126,6 +131,7 @@ function executar(op) {
     case 'alterar': return alterar(op);
     case 'foto': return lerFoto(op.url);
     case 'desincorporar': return desincorporar(op);
+    case 'transferir': return transferir(op);
     case 'salvarGrupo': return salvarGrupo(op);
     case 'excluirGrupo': return excluirAux(ABAS.GRUPOS, [op.nome]);
     case 'salvarSubgrupo': return salvarAux(ABAS.SUBGRUPOS, 2, [op.grupo, op.nome], op.anterior);
@@ -201,6 +207,10 @@ function alterar(op) {
     if (COLS_LINK[rotulo] && depois) sh.getRange(linha, i + 1).setRichTextValue(textoLinks(depois, COLS_LINK[rotulo]));
     else sh.getRange(linha, i + 1).setValue(fixo(depois));
     registrar(ABAS.ALT, [m.data, m.hora, novo.patrimonio, descricao, rotulo, antes, depois, false, op.id || '']);
+    // Mudou o setor pela tela Alterar: também fica registrado em Transferências
+    if (chave === 'localizacao') {
+      registrar(ABAS.TRANSF, [m.data, m.hora, novo.patrimonio, descricao, antes, depois, texto(op.motivo) || 'Alterado na tela Alterar', false, op.id || '']);
+    }
     mudancas++;
   });
 
@@ -220,6 +230,8 @@ function conferirLivre(numero, linhaPropria, rotulo) {
 function desincorporar(op) {
   const patrimonio = texto(op.patrimonio);
   if (!patrimonio) throw new Error('Informe o nº de patrimônio.');
+  const motivo = texto(op.motivo);
+  if (!motivo) throw new Error('Informe o motivo da desincorporação.');
   if (jaProcessado(ABAS.DES, op.id)) return { msg: 'Já enviado antes', duplicado: true };
 
   const m = momento(op.quando, op.data);
@@ -233,9 +245,63 @@ function desincorporar(op) {
   if (!valores[iDesc]) valores[iDesc] = texto(op.descricao);
   if (!valores[iDesc]) throw new Error('Informe a descrição do bem.');
 
-  registrar(ABAS.DES, [m.data, m.hora, ...valores, false, op.id || '']);
+  // Pasta do bem no Drive ("001733 - CADEIRA DE RODAS"): fotos e documentos da incorporação + fotos e termo da baixa
+  const pasta = pastaDoBem(patrimonio, valores[iDesc]);
+  const iFoto = CAMPOS.findIndex(c => c[0] === 'foto');
+  const iDocs = CAMPOS.findIndex(c => c[0] === 'documentos');
+  links(valores[iFoto]).concat(links(valores[iDocs])).forEach(u => moverParaPasta(u, pasta));
+  const fotos = salvarArquivos(op.fotos, patrimonio, 'foto', pasta, '_BAIXA_').join(' ');
+  const termo = salvarArquivos(op.docs, patrimonio, 'doc', pasta, '_TERMO_').join(' ');
+
+  registrar(ABAS.DES, [m.data, m.hora, ...valores, motivo, fotos, termo, pasta.getUrl(), false, op.id || '']);
   if (linha) sh.deleteRow(linha); // sai da aba Bens (a aba é reorganizada no fim do envio)
-  return { msg: 'Desincorporado' };
+  return { msg: 'Desincorporado', pasta: pasta.getUrl() };
+}
+
+/** Pasta do bem dentro de "Patrimônio - Desincorporados" (reaproveita se já existir). */
+function pastaDoBem(patrimonio, descricao) {
+  const nome = (patrimonio + ' - ' + descricao).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const mae = pastaDe('des');
+  const ja = mae.getFoldersByName(nome);
+  return ja.hasNext() ? ja.next() : mae.createFolder(nome);
+}
+
+/** Move um arquivo do app para a pasta (o link continua o mesmo). Arquivo que não existe mais é ignorado. */
+function moverParaPasta(url, pasta) {
+  const id = idDoLink(url);
+  if (!id) return;
+  try { DriveApp.getFileById(id).moveTo(pasta); } catch (err) { /* apagado ou sem acesso: segue */ }
+}
+
+function idDoLink(url) {
+  const m = String(url || '').match(/\/d\/([-\w]{20,})/) || String(url || '').match(/[?&]id=([-\w]{20,})/);
+  return m ? m[1] : '';
+}
+
+/** Transferência de setor: muda a Localização em Bens e registra em Transferências. */
+function transferir(op) {
+  const patrimonio = texto(op.patrimonio);
+  const destino = texto(op.destino);
+  if (!patrimonio) throw new Error('Informe o nº de patrimônio.');
+  if (!destino) throw new Error('Informe o setor de destino.');
+  if (jaProcessado(ABAS.TRANSF, op.id)) return { msg: 'Já enviado antes', duplicado: true };
+  const linha = acharLinhaBem(patrimonio);
+  if (!linha) {
+    const des = acharDesincorporado(patrimonio);
+    if (des) throw new Error('Patrimônio ' + patrimonio + ' foi desincorporado em ' + des.data + '. Não pode ser transferido.');
+    throw new Error('Patrimônio ' + patrimonio + ' não encontrado em Bens.');
+  }
+  const sh = aba(ABAS.BENS);
+  const cab = CABECALHOS[ABAS.BENS];
+  const col = (c) => cab.indexOf(c) + 1;
+  const origem = sh.getRange(linha, col('Localização')).getDisplayValue();
+  const descricao = sh.getRange(linha, col('Descrição')).getDisplayValue();
+  if (origem.trim().toLowerCase() === destino.toLowerCase()) throw new Error('Patrimônio ' + patrimonio + ' já está em ' + origem + '.');
+  const m = momento(op.quando, op.data);
+  sh.getRange(linha, col('Localização')).setValue(fixo(destino));
+  sh.getRange(linha, col('Atualizado em')).setValue(m.dataHora);
+  registrar(ABAS.TRANSF, [m.data, m.hora, patrimonio, descricao, origem, destino, texto(op.motivo), false, op.id || '']);
+  return { msg: 'Transferido para ' + destino };
 }
 
 function lerDados() {
@@ -255,12 +321,18 @@ function lerDados() {
   });
   // Desincorporados (com todas as informações) também aparecem na Pesquisa do app
   const des = linhasComFoto(aba(ABAS.DES));
+  const cabDes = CABECALHOS[ABAS.DES];
   const jaTem = new Set(ativos.map(b => chaveNum(b.patrimonio)));
   const baixados = des.filter(r => r[2] && !jaTem.has(chaveNum(r[2]))).map(r => {
     const o = {};
     CAMPOS.forEach(([chave], i) => (o[chave] = r[i + 2]));
     o.status = 'DESINCORPORADO';
     o.atualizadoEm = r[0] + ' ' + r[1];
+    o.desincorporadoEm = r[0];
+    o.motivo = r[cabDes.indexOf('Motivo')] || '';
+    o.fotosBaixa = r[cabDes.indexOf('Fotos da baixa')] || '';
+    o.termo = r[cabDes.indexOf('Termo')] || '';
+    o.pasta = r[cabDes.indexOf('Pasta')] || '';
     return o;
   });
   return {
@@ -269,7 +341,7 @@ function lerDados() {
     subgrupos: linhas(ABAS.SUBGRUPOS).map(r => ({ grupo: r[0], nome: r[1] })),
     locais: linhas(ABAS.LOCAIS).map(r => r[0]),
     situacoes: linhas(ABAS.SITUACOES).map(r => r[0]),
-    desincorporados: des.map(r => ({ data: r[0], patrimonio: r[2], descricao: r[2 + iDesc] })),
+    desincorporados: des.map(r => ({ data: r[0], patrimonio: r[2], descricao: r[2 + iDesc], motivo: r[cabDes.indexOf('Motivo')] || '' })),
   };
 }
 
@@ -315,7 +387,8 @@ function acharPorAlternativo(numero) {
 function acharDesincorporado(patrimonio) {
   const sh = aba(ABAS.DES);
   if (sh.getLastRow() < 2) return null;
-  const achado = sh.getRange(2, 3, sh.getLastRow() - 1, 1).createTextFinder(patrimonio).matchEntireCell(true).findNext();
+  // Colunas 3 e 4 = nº de patrimônio e nº alternativo do bem desincorporado
+  const achado = sh.getRange(2, 3, sh.getLastRow() - 1, 2).createTextFinder(patrimonio).matchEntireCell(true).findNext();
   return achado ? { data: sh.getRange(achado.getRow(), 1).getDisplayValue() } : null;
 }
 
@@ -434,7 +507,7 @@ function registrar(nome, linha) {
 // ── Fotos e documentos: a célula mostra "FOTO 1 · FOTO 2" (ou "DOCUMENTO") e cada palavra é um link ──
 // No app e no script, o valor é a lista de endereços separados por espaço.
 const EH_FOTO = /^https:\/\/drive\.google\.com\//;
-const COLS_LINK = { 'Foto': 'FOTO', 'Documentos': 'DOCUMENTO' };
+const COLS_LINK = { 'Foto': 'FOTO', 'Documentos': 'DOCUMENTO', 'Fotos da baixa': 'FOTO', 'Termo': 'TERMO', 'Pasta': 'PASTA' };
 const rotuloColuna = (c) => COLS_LINK[c] || 'FOTO';
 
 /** Endereços do Drive dentro de um texto (separados por espaço). */
@@ -605,6 +678,7 @@ function migrarDesincorporados() {
       const iDesc = ROTULOS.indexOf('Descrição');                    // posição da descrição entre os campos
       sh.insertColumnsAfter(3, iDesc - 1);                           // campos entre o nº e a descrição
       sh.insertColumnsAfter(3 + iDesc, ROTULOS.length - iDesc - 1);  // campos depois da descrição
+      sh.insertColumnsAfter(2 + ROTULOS.length, EXTRAS_DES.length);    // motivo, fotos, termo, pasta
     }
     sh.getRange(1, 1, 1, novo.length).setValues([novo]).setFontWeight('bold').setBackground('#1f4e5f').setFontColor('#ffffff');
   }
@@ -624,7 +698,7 @@ function migrarDesincorporados() {
         mascarar(sh.getRange(j + 2, 3, 1, campos.length), (i, k) => rotuloColuna(ROTULOS[k]));
       } else {
         const m = momento();
-        registrar(ABAS.DES, [m.data, m.hora, ...campos, false, '']);
+        registrar(ABAS.DES, [m.data, m.hora, ...campos, ...EXTRAS_DES.map(() => ''), false, '']);
       }
       bensSh.deleteRow(i + 2);
     }
@@ -660,6 +734,7 @@ function novasFotos(op) {
 const PASTAS = {
   foto: ['PASTA_FOTOS_ID', 'Patrimônio - Fotos'],
   doc: ['PASTA_DOCS_ID', 'Patrimônio - Documentos'],
+  des: ['PASTA_DES_ID', 'Patrimônio - Desincorporados'],
 };
 
 function pastaDe(tipo) {
@@ -674,14 +749,17 @@ function pastaDe(tipo) {
   }
 }
 
-/** Salva fotos (JPEG) ou documentos (PDF) no Drive e devolve os endereços, na mesma ordem. */
-function salvarArquivos(lista, patrimonio, tipo) {
+/**
+ * Salva fotos (JPEG) ou documentos (PDF) no Drive e devolve os endereços, na mesma ordem.
+ * `pasta`/`marca` opcionais: desincorporação salva na pasta do bem com nome NUM_BAIXA_... ou NUM_TERMO_...
+ */
+function salvarArquivos(lista, patrimonio, tipo, pasta, marca) {
   if (!lista || !lista.length) return [];
-  const pasta = pastaDe(tipo);
+  pasta = pasta || pastaDe(tipo);
   const quando = Utilities.formatDate(new Date(), 'GMT', 'yyyyMMdd-HHmmss');
   return lista.map((a, i) => {
     const ext = /pdf/.test(a.mime || '') ? '.pdf' : '.jpg';
-    const nome = patrimonio + (tipo === 'doc' ? '_DOC_' : '_') + quando + '_' + (i + 1) + ext;
+    const nome = patrimonio + (marca || (tipo === 'doc' ? '_DOC_' : '_')) + quando + '_' + (i + 1) + ext;
     const blob = Utilities.newBlob(Utilities.base64Decode(a.base64), a.mime || 'image/jpeg', nome);
     return pasta.createFile(blob).getUrl();
   });
@@ -689,14 +767,21 @@ function salvarArquivos(lista, patrimonio, tipo) {
 
 /** Devolve a foto do bem (só arquivos da pasta do app) para o app mostrar na ficha. */
 function lerFoto(url) {
-  const m = String(url || '').match(/\/d\/([-\w]{20,})/) || String(url || '').match(/[?&]id=([-\w]{20,})/);
-  if (!m) throw new Error('Link de foto inválido.');
-  const arq = DriveApp.getFileById(m[1]);
+  const id = idDoLink(url);
+  if (!id) throw new Error('Link de foto inválido.');
+  const arq = DriveApp.getFileById(id);
   const props = PropertiesService.getScriptProperties();
   const pastas = [props.getProperty('PASTA_FOTOS_ID'), props.getProperty('PASTA_DOCS_ID')];
+  const desId = props.getProperty('PASTA_DES_ID');
   let daPasta = false;
   const pais = arq.getParents();
-  while (pais.hasNext()) if (pastas.indexOf(pais.next().getId()) >= 0) daPasta = true;
+  while (pais.hasNext()) {
+    const pai = pais.next();
+    if (pastas.indexOf(pai.getId()) >= 0) daPasta = true;
+    // pasta de um bem desincorporado ("Patrimônio - Desincorporados / 001733 - ...")
+    const avos = pai.getParents();
+    while (avos.hasNext()) if (avos.next().getId() === desId) daPasta = true;
+  }
   if (!daPasta) throw new Error('Esse arquivo não está nas pastas do app.');
   const b = arq.getBlob();
   return { base64: Utilities.base64Encode(b.getBytes()), mime: b.getContentType() || 'image/jpeg' };
@@ -774,6 +859,25 @@ function migrarDocumentos() {
   props.setProperty('MIGRACAO_DOCS', 'feito');
 }
 
+/** Desincorporações: colunas Motivo, Fotos da baixa, Termo e Pasta antes de "Lançado no Wareline". Roda uma vez. */
+function migrarBaixas() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_BAIXA') === 'feito') return;
+  const sh = planilha().getSheetByName(ABAS.DES);
+  if (sh && sh.getLastColumn() > 0) {
+    const cab = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+    const iDocs = cab.indexOf('Documentos');
+    // Só no formato com todos os campos do bem (o formato antigo de 6 colunas é convertido por migrarDesincorporados)
+    if (iDocs >= 0 && cab.indexOf('Motivo') < 0) {
+      sh.insertColumnsAfter(iDocs + 1, EXTRAS_DES.length);
+      sh.getRange(2, iDocs + 2, Math.max(sh.getMaxRows() - 1, 1), EXTRAS_DES.length).clearDataValidations().clearFormat();
+      sh.getRange(1, iDocs + 2, 1, EXTRAS_DES.length).setValues([EXTRAS_DES])
+        .setFontWeight('bold').setBackground('#1f4e5f').setFontColor('#ffffff');
+    }
+  }
+  props.setProperty('MIGRACAO_BAIXA', 'feito');
+}
+
 // ───────────────────────── Configuração (rodar uma vez) ─────────────────────────
 
 function onOpen() {
@@ -793,6 +897,7 @@ function configurarPlanilha() {
   migrarPlanilha(); // antes de gravar os cabeçalhos novos
   migrarFotos();
   migrarDocumentos();
+  migrarBaixas();
   migrarDesincorporados();
 
   Object.keys(CABECALHOS).forEach(nome => {
@@ -820,7 +925,7 @@ function configurarPlanilha() {
   });
 
   // Ordem das abas; cadastros ficam ocultos (são mexidos pelo app)
-  const ordem = [ABAS.CONSULTA, ABAS.SETOR, ABAS.BENS, ABAS.INC, ABAS.DES, ABAS.ALT];
+  const ordem = [ABAS.CONSULTA, ABAS.SETOR, ABAS.BENS, ABAS.INC, ABAS.DES, ABAS.TRANSF, ABAS.ALT];
   const ocultas = [ABAS.GRUPOS, ABAS.SUBGRUPOS, ABAS.LOCAIS, ABAS.SITUACOES];
   [...ordem, ...ocultas].forEach((nome, i) => {
     const sh = ss.getSheetByName(nome);
@@ -839,7 +944,7 @@ function configurarPlanilha() {
 // ───────────────────────── Abas de consulta (preenchidas pelo script) ─────────────────────────
 
 const COR_TITULO = '#1f4e5f';
-const ACAO_COR = { 'Incorporação': '#d9f2e3', 'Alteração': '#fff0c2', 'Desincorporação': '#fbd9d6' };
+const ACAO_COR = { 'Incorporação': '#d9f2e3', 'Alteração': '#fff0c2', 'Desincorporação': '#fbd9d6', 'Transferência': '#dbe8fb' };
 
 /** "001733" e "1733" contam como o mesmo número. */
 const chaveNum = (v) => texto(v).replace(/^0+(?=\d)/, '').toLowerCase();
@@ -960,8 +1065,11 @@ function preencherConsulta(ss) {
     ? r[4] + ': ' + contar(r[5]) + ' → ' + contar(r[6]) + ' arquivo(s)'
     : r[4] + ': ' + (r[5] || '(vazio)') + ' → ' + (r[6] || '(vazio)')]));
   const iDesDesc = CABECALHOS[ABAS.DES].indexOf('Descrição');
+  const iDesMot = CABECALHOS[ABAS.DES].indexOf('Motivo');
   linhasDe(ss, ABAS.DES).filter(r => mesmo(r[2])).forEach(r =>
-    hist.push([r[0], r[1], 'Desincorporação', r[iDesDesc]]));
+    hist.push([r[0], r[1], 'Desincorporação', r[iDesDesc] + (r[iDesMot] ? ' · Motivo: ' + r[iDesMot] : '')]));
+  linhasDe(ss, ABAS.TRANSF).filter(r => mesmo(r[2])).forEach(r =>
+    hist.push([r[0], r[1], 'Transferência', r[4] + ' → ' + r[5] + (r[6] ? ' · Motivo: ' + r[6] : '')]));
   const ordem = (r) => r[0].split('/').reverse().join('') + r[1];
   hist.sort((a, b) => ordem(a).localeCompare(ordem(b)));
 

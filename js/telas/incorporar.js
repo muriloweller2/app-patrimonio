@@ -44,6 +44,11 @@ export async function render(el, numeroEdicao = null) {
       <a class="botao botao--sec botao--bloco" href="#/pesquisa">${icone('busca')} Ir para a Pesquisa</a>`;
     return;
   }
+  if (editando && original.status === 'DESINCORPORADO') {
+    el.innerHTML = `<h2>Alterar</h2><p class="sub">O bem nº ${esc(original.patrimonio)} foi desincorporado e não pode mais ser alterado.</p>
+      <a class="botao botao--sec botao--bloco" href="#/pesquisa">${icone('busca')} Ir para a Pesquisa</a>`;
+    return;
+  }
   const mesmo = (a, b) => normalizar(a) === normalizar(b);
   const escolha = editando ? {
     grupo: original.grupo ? (dados.grupos.find((g) => mesmo(g.nome, original.grupo)) || { nome: original.grupo }) : null,

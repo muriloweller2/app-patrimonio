@@ -169,12 +169,14 @@ export function endireitar(src, cantos, ladoMax = 1800, criar = (w, h) => new Im
   return out;
 }
 
+
 /**
- * Cor do papel em cada região (grade de blocos): média dos pixels mais claros de cada bloco.
+ * Cor do papel em cada região (grade de blocos): média dos pixels mais claros de cada bloco,
+ * depois o maior valor entre os vizinhos (blocos cheios de texto não "puxam" o papel para cinza) e suavização.
  * Serve para deixar o fundo branco mesmo com sombra ou luz desigual.
  */
 function fundo({ width: w, height: h, data }) {
-  const B = Math.max(8, Math.round(Math.max(w, h) / 40));
+  const B = Math.max(8, Math.round(Math.max(w, h) / 48));
   const gw = Math.ceil(w / B), gh = Math.ceil(h / B);
   const grade = new Float32Array(gw * gh * 3);
   for (let by = 0; by < gh; by++) {
@@ -194,57 +196,98 @@ function fundo({ width: w, height: h, data }) {
       grade[q] = r / m; grade[q + 1] = g / m; grade[q + 2] = b / m;
     }
   }
-  // Suaviza a grade (evita aparecer os blocos)
-  const suave = new Float32Array(grade.length);
-  for (let y = 0; y < gh; y++) {
-    for (let x = 0; x < gw; x++) {
-      for (let ch = 0; ch < 3; ch++) {
-        let s = 0, n = 0;
+  // 1) maior brilho entre os vizinhos  2) média dos vizinhos (evita aparecer os blocos)
+  const passo = (orig, maximo) => {
+    const out = new Float32Array(orig.length);
+    for (let y = 0; y < gh; y++) {
+      for (let x = 0; x < gw; x++) {
+        const alvo = (y * gw + x) * 3;
+        let melhor = -1, n = 0;
         for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
           const xx = x + i, yy = y + j;
-          if (xx >= 0 && xx < gw && yy >= 0 && yy < gh) { s += grade[(yy * gw + xx) * 3 + ch]; n++; }
+          if (xx < 0 || xx >= gw || yy < 0 || yy >= gh) continue;
+          const q = (yy * gw + xx) * 3;
+          if (maximo) {
+            const lum = orig[q] + orig[q + 1] + orig[q + 2];
+            if (lum > melhor) { melhor = lum; out[alvo] = orig[q]; out[alvo + 1] = orig[q + 1]; out[alvo + 2] = orig[q + 2]; }
+          } else {
+            out[alvo] += orig[q]; out[alvo + 1] += orig[q + 1]; out[alvo + 2] += orig[q + 2]; n++;
+          }
         }
-        suave[(y * gw + x) * 3 + ch] = s / n;
+        if (!maximo) { out[alvo] /= n; out[alvo + 1] /= n; out[alvo + 2] /= n; }
       }
     }
-  }
-  return { grade: suave, gw, gh, B };
+    return out;
+  };
+  return { grade: passo(passo(grade, true), false), gw, gh, B };
 }
 
-// Curva de realce: fundo vira branco, texto fica mais escuro
+/** Nitidez (máscara de desfoque): realça a borda das letras. Devolve um novo array RGBA. */
+function nitidez({ width: w, height: h, data }, forca = 1.2, raio = 2) {
+  const tmp = new Float32Array(w * h), borrada = new Float32Array(w * h);
+  const out = new Uint8ClampedArray(data.length);
+  const jan = 2 * raio + 1;
+  for (let ch = 0; ch < 3; ch++) {
+    // média móvel na horizontal e depois na vertical
+    for (let y = 0; y < h; y++) {
+      let s = 0;
+      const base = y * w;
+      for (let x = -raio; x <= raio; x++) s += data[(base + Math.min(w - 1, Math.max(0, x))) * 4 + ch];
+      for (let x = 0; x < w; x++) {
+        tmp[base + x] = s / jan;
+        s += data[(base + Math.min(w - 1, x + raio + 1)) * 4 + ch] - data[(base + Math.max(0, x - raio)) * 4 + ch];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let s = 0;
+      for (let y = -raio; y <= raio; y++) s += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+      for (let y = 0; y < h; y++) {
+        borrada[y * w + x] = s / jan;
+        s += tmp[Math.min(h - 1, y + raio + 1) * w + x] - tmp[Math.max(0, y - raio) * w + x];
+      }
+    }
+    for (let i = 0, p = ch; i < w * h; i++, p += 4) out[p] = data[p] + forca * (data[p] - borrada[i]);
+  }
+  for (let p = 3; p < out.length; p += 4) out[p] = 255;
+  return out;
+}
+
+// Curva de realce (entrada = pixel ÷ cor do papel): papel (≥ 0,88) vira branco; tinta escurece bastante
 const CURVA = new Uint8ClampedArray(1025);
 for (let i = 0; i <= 1024; i++) {
-  const v = Math.min(1, Math.max(0, (i / 1024 - 0.1) / 0.8));
-  CURVA[i] = Math.round(255 * v ** 1.6);
+  const t = Math.min(1, Math.max(0, (i / 1024 - 0.22) / (0.88 - 0.22)));
+  CURVA[i] = Math.round(255 * t ** 1.7);
 }
 
 /** modo: 'documento' (cores, fundo branco), 'cinza' (tons de cinza, fundo branco) ou 'original'. Devolve um ImageData novo. */
 export function realcar(img, modo, criar = (w, h) => new ImageData(w, h)) {
-  const { width: w, height: h, data } = img;
+  const { width: w, height: h } = img;
   const out = criar(w, h);
   const o = out.data;
-  if (modo === 'original') { o.set(data); return out; }
+  if (modo === 'original') { o.set(img.data); return out; }
   const { grade, gw, gh, B } = fundo(img);
+  const data = nitidez(img);
+  const papel = new Float32Array(w * 3); // cor do papel na linha atual
   for (let y = 0; y < h; y++) {
-    // Posição na grade (centro dos blocos) para interpolar a cor do papel
     const gy = Math.min(gh - 1, Math.max(0, (y + 0.5) / B - 0.5));
     const y0 = gy | 0, y1 = Math.min(gh - 1, y0 + 1), ay = gy - y0;
     for (let x = 0; x < w; x++) {
       const gx = Math.min(gw - 1, Math.max(0, (x + 0.5) / B - 0.5));
       const x0 = gx | 0, x1 = Math.min(gw - 1, x0 + 1), ax = gx - x0;
-      const p = (y * w + x) * 4;
-      const fundoCh = (ch) => {
+      for (let ch = 0; ch < 3; ch++) {
         const a = grade[(y0 * gw + x0) * 3 + ch], b = grade[(y0 * gw + x1) * 3 + ch];
         const c = grade[(y1 * gw + x0) * 3 + ch], d = grade[(y1 * gw + x1) * 3 + ch];
         const t = a + (b - a) * ax, u = c + (d - c) * ax;
-        return Math.max(40, t + (u - t) * ay);
-      };
+        papel[x * 3 + ch] = 1024 / Math.max(40, t + (u - t) * ay);
+      }
+    }
+    for (let x = 0, p = y * w * 4; x < w; x++, p += 4) {
+      const q = x * 3;
       if (modo === 'cinza') {
-        const lum = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
-        const bg = 0.299 * fundoCh(0) + 0.587 * fundoCh(1) + 0.114 * fundoCh(2);
-        o[p] = o[p + 1] = o[p + 2] = CURVA[Math.min(1024, (lum / bg * 1024) | 0)];
+        const r = 0.299 * data[p] * papel[q] + 0.587 * data[p + 1] * papel[q + 1] + 0.114 * data[p + 2] * papel[q + 2];
+        o[p] = o[p + 1] = o[p + 2] = CURVA[r > 1024 ? 1024 : r | 0];
       } else {
-        for (let ch = 0; ch < 3; ch++) o[p + ch] = CURVA[Math.min(1024, (data[p + ch] / fundoCh(ch) * 1024) | 0)];
+        for (let ch = 0; ch < 3; ch++) { const r = data[p + ch] * papel[q + ch]; o[p + ch] = CURVA[r > 1024 ? 1024 : r | 0]; }
       }
       o[p + 3] = 255;
     }

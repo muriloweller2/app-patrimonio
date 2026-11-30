@@ -5,7 +5,7 @@ import { configurado, redeLiberada } from './config.js';
 import { lerDados, gravarDados, aplicarLocal, chaveNum } from './dados.js';
 
 const SCRIPT_ANTIGO = 'O Apps Script publicado é uma versão ANTIGA. Cole o Codigo.gs novo e crie uma Nova versão da implantação.';
-const ACOES_DE_BEM = ['incorporar', 'alterar', 'desincorporar'];
+const ACOES_DE_BEM = ['incorporar', 'alterar', 'desincorporar', 'transferir'];
 let enviando = false;
 let ultimoErro = null;
 let aguardandoWifi = false;

@@ -75,8 +75,14 @@ export function aplicarLocal(d, op) {
       break;
     case 'desincorporar': {
       const b = bem(op.patrimonio);
-      if (b) b.status = 'DESINCORPORADO';
-      (d.desincorporados ||= []).push({ patrimonio: op.patrimonio, descricao: op.descricao || b?.descricao || '', data: new Date(op.quando || Date.now()).toLocaleDateString('pt-BR') });
+      const data = op.data ? op.data.split('-').reverse().join('/') : new Date(op.quando || Date.now()).toLocaleDateString('pt-BR');
+      if (b) Object.assign(b, { status: 'DESINCORPORADO', motivo: op.motivo || '', desincorporadoEm: data });
+      (d.desincorporados ||= []).push({ patrimonio: op.patrimonio, descricao: op.descricao || b?.descricao || '', motivo: op.motivo || '', data });
+      break;
+    }
+    case 'transferir': {
+      const b = bem(op.patrimonio);
+      if (b) b.localizacao = op.destino;
       break;
     }
     case 'salvarGrupo':

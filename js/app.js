@@ -7,15 +7,17 @@ import * as incorporar from './telas/incorporar.js';
 import * as cadastros from './telas/cadastros.js';
 import * as pendencias from './telas/pendencias.js';
 import * as pesquisa from './telas/pesquisa.js';
-import { emBreve } from './telas/em-breve.js';
+import * as desincorporar from './telas/desincorporar.js';
+import * as transferir from './telas/transferir.js';
 
 const ROTAS = {
   '': inicio,
   incorporar,
   pesquisa,
   alterar: incorporar.alterarTela,
-  bens: emBreve('Bens', 'etapa 6'),
-  desincorporar: emBreve('Desincorporar', 'etapa 7'),
+  bens: pesquisa, // atalho antigo
+  desincorporar,
+  transferir,
   cadastros,
   pendencias,
   ajustes,

@@ -6,16 +6,17 @@ import { tirarFoto } from './camera-foto.js';
 import { editarFoto } from './editor-foto.js';
 import { escanearDocumento } from './scanner.js';
 
-export const anexosHtml = () => `
+/** Textos mudam por tela (a desincorporação usa "Fotos da baixa" e "Termo de desincorporação"). */
+export const anexosHtml = ({ fotos = 'Fotos do bem', docs = 'Documentos', dicaDocs = 'nota fiscal, termo… opcional', botao = 'Escanear documento' } = {}) => `
   <div class="campo">
-    <span class="rotulo">Fotos do bem <small class="dica">opcional · quantas precisar</small></span>
+    <span class="rotulo">${fotos} <small class="dica">opcional · quantas precisar</small></span>
     <div class="galeria" data-fotos></div>
     <p class="sub" data-fotos-nota hidden></p>
   </div>
-  <div class="campo">
-    <span class="rotulo">Documentos <small class="dica">nota fiscal, termo… opcional</small></span>
+  <div class="campo" data-campo="docs">
+    <span class="rotulo">${docs} <small class="dica">${dicaDocs}</small></span>
     <ul class="docs" data-docs></ul>
-    <button type="button" class="botao botao--sec" data-escanear>${icone('scanner')} Escanear documento</button>
+    <button type="button" class="botao botao--sec" data-escanear>${icone('scanner')} ${botao}</button>
   </div>`;
 
 const kb = (base64) => `${Math.max(1, Math.round(base64.length * 0.75 / 1024))} KB`;
@@ -25,7 +26,7 @@ const kb = (base64) => `${Math.max(1, Math.round(base64.length * 0.75 / 1024))} 
  * Itens de foto: { remoto } (já no Drive) ou { base64, mime, url, blob? } (nova).
  * Itens de documento: { remoto } ou { base64, mime, paginas, previa } (novo).
  */
-export function ligarAnexos(el) {
+export function ligarAnexos(el, { nomeDoc = 'Documento' } = {}) {
   const $ = (s) => el.querySelector(s);
   let fotos = [];
   let docs = [];
@@ -54,7 +55,7 @@ export function ligarAnexos(el) {
       <li>
         <button type="button" class="docs__ver" data-ver="${i}">
           ${d.previa ? `<img src="${d.previa}" alt="">` : `<span class="docs__ico">${icone('documento')}</span>`}
-          <span><b>Documento ${i + 1}</b><small>${d.remoto ? 'Na planilha (Drive)' : `${d.paginas} página(s) · ${kb(d.base64)} · aguardando envio`}</small></span>
+          <span><b>${nomeDoc} ${i + 1}</b><small>${d.remoto ? 'Na planilha (Drive)' : `${d.paginas} página(s) · ${kb(d.base64)} · aguardando envio`}</small></span>
         </button>
         <button type="button" class="botao botao--sec botao--icone" data-tirar-doc="${i}" aria-label="Remover documento ${i + 1}">${icone('lixeira')}</button>
       </li>`).join('');
@@ -127,6 +128,7 @@ export function ligarAnexos(el) {
     },
     limpar() { fotos = []; docs = []; mudou = false; nota(''); desenharFotos(); desenharDocs(); },
     get mudou() { return mudou; },
+    get qtdDocs() { return docs.length; },
     fotosRemotas: () => fotos.filter((f) => f.remoto).map((f) => f.remoto),
     docsRemotos: () => docs.filter((d) => d.remoto).map((d) => d.remoto),
     novasFotos: () => fotos.filter((f) => !f.remoto).map(({ base64, mime }) => ({ base64, mime })),

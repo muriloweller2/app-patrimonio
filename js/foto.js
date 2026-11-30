@@ -29,11 +29,16 @@ export const dataUrl = (f) => `data:${f.mime || 'image/jpeg'};base64,${f.base64}
 /** Fotos e documentos do bem que ainda esperam envio (na fila). */
 export async function pendentesDoBem(b) {
   const n = chaveNum(b.patrimonio);
-  const op = (await db.todos('fila'))
+  const fila = await db.todos('fila');
+  const op = fila
     .filter((o) => ['incorporar', 'alterar'].includes(o.action) && chaveNum(o.bem?.patrimonio) === n)
     .sort((x, y) => x.criado - y.criado).pop();
-  if (!op) return { fotos: [], docs: [] };
-  return { fotos: op.fotos || (op.foto ? [op.foto] : []), docs: op.docs || [] };
+  // Desincorporação ainda não enviada: fotos e termo da baixa também aparecem
+  const baixa = fila.find((o) => o.action === 'desincorporar' && chaveNum(o.patrimonio) === n);
+  return {
+    fotos: [...(op ? op.fotos || (op.foto ? [op.foto] : []) : []), ...(baixa?.fotos || [])],
+    docs: [...(op?.docs || []), ...(baixa?.docs || [])],
+  };
 }
 
 /**

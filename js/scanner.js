@@ -6,10 +6,10 @@ import { toast } from './ui.js';
 import { montarPdf } from './pdf.js';
 import { detectarFolha, cantosPadrao, endireitar, realcar, convexo } from './scanner-imagem.js';
 
-const LADO_FOTO = 2400;   // foto usada para recortar
+const LADO_FOTO = 3600;   // foto usada para recortar (resolução quase cheia da câmera)
 const LADO_DETECTAR = 360; // cópia pequena para achar a folha
-const LADO_PAGINA = 1800; // página final (≈150 dpi numa A4): lê bem letras pequenas da nota
-const QUALIDADE = 0.72;
+const LADO_PAGINA = 2480; // página final (≈300 dpi numa A4, igual aos apps de scanner)
+const QUALIDADE = 0.8;
 const MODOS = [['documento', 'Documento'], ['cinza', 'Cinza'], ['original', 'Original']];
 
 const ajustar = (trilha, c) => trilha.applyConstraints({ advanced: [c] }).catch(() => {});
@@ -54,12 +54,30 @@ const paraBase64 = (blob) => new Promise((ok, falha) => {
   r.readAsDataURL(blob);
 });
 
+/**
+ * Foto na resolução máxima do sensor (bem melhor que o quadro do vídeo).
+ * Antes pedia fillLightMode 'off', que muitos celulares recusam → caía no quadro do vídeo (borrado).
+ */
+async function fotoCheia(captura) {
+  if (!captura) return null;
+  const opcoes = {};
+  try {
+    const pc = await captura.getPhotoCapabilities();
+    if (pc.imageWidth?.max) opcoes.imageWidth = pc.imageWidth.max;
+    if (pc.imageHeight?.max) opcoes.imageHeight = pc.imageHeight.max;
+  } catch { /* sem informações: usa o padrão */ }
+  for (const o of [opcoes, undefined]) {
+    try { return await captura.takePhoto(o); } catch { /* tenta sem opções */ }
+  }
+  return null;
+}
+
 export async function escanearDocumento() {
   const paginas = []; // { jpeg, w, h, mini }
   let stream = null, trilha = null, cap = {}, captura = null;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false,
     });
     trilha = stream.getVideoTracks()[0];
     cap = trilha.getCapabilities?.() || {};
@@ -173,7 +191,7 @@ export async function escanearDocumento() {
       setTimeout(() => dlg.classList.remove('camera--clique'), 180);
       navigator.vibrate?.(40);
       let origem = null;
-      try { if (captura) origem = await captura.takePhoto(luz ? {} : { fillLightMode: 'off' }); } catch { /* usa o quadro do vídeo */ }
+      origem = await fotoCheia(captura);
       if (!origem) {
         const c = canvas(video.videoWidth, video.videoHeight);
         c.getContext('2d').drawImage(video, 0, 0);

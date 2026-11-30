@@ -7,13 +7,14 @@ import { configurado, usaDadosMoveis, tipoConexao } from '../config.js';
 export const titulo = 'Envios pendentes';
 
 const NOMES = {
-  incorporar: 'Incorporação', alterar: 'Alteração', desincorporar: 'Desincorporação',
+  incorporar: 'Incorporação', alterar: 'Alteração', desincorporar: 'Desincorporação', transferir: 'Transferência',
   salvarGrupo: 'Grupo', excluirGrupo: 'Excluir grupo', salvarSubgrupo: 'Subgrupo', excluirSubgrupo: 'Excluir subgrupo',
   salvarLocal: 'Localização', excluirLocal: 'Excluir localização', salvarSituacao: 'Situação', excluirSituacao: 'Excluir situação',
 };
 
 const resumo = (op) => {
   if (op.bem) return `Nº ${op.bem.patrimonio} · ${op.bem.descricao || ''}`;
+  if (op.destino) return `Nº ${op.patrimonio} · ${op.descricao || ''} → ${op.destino}`;
   if (op.patrimonio) return `Nº ${op.patrimonio} · ${op.descricao || ''}`;
   return [op.grupo, op.nome].filter(Boolean).join(' › ');
 };

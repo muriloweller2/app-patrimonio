@@ -1,6 +1,6 @@
 // Service worker: deixa o app abrir sem internet.
 // Estratégia: tenta a rede (versão mais nova), e se falhar ou demorar usa o cache.
-const CACHE = 'patrimonio-v28';
+const CACHE = 'patrimonio-v29';
 const VENDOR = 'patrimonio-vendor-1'; // separado: não é apagado a cada versão do app
 const ARQUIVOS = [
   './',
@@ -26,6 +26,8 @@ const ARQUIVOS = [
   'js/anexos.js',
   'js/pdf.js',
   'js/scanner.js',
+  'js/telas/desincorporar.js',
+  'js/telas/transferir.js',
   'js/scanner-imagem.js',
   'js/telas/inicio.js',
   'js/telas/ajustes.js',

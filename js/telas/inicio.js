@@ -30,8 +30,9 @@ export async function render(el) {
 
     <div class="acoes">
       ${acao('incorporar', 'mais', '--cor-incorporar', 'Incorporar', 'Cadastrar um bem novo')}
-      ${acao('bens', 'editar', '--cor-alterar', 'Alterar / Transferir', 'Buscar um bem e mudar dados ou setor')}
-      ${acao('desincorporar', 'baixa', '--cor-desincorporar', 'Desincorporar', 'Nº de patrimônio e descrição')}
+      ${acao('pesquisa', 'editar', '--cor-alterar', 'Alterar', 'Buscar um bem e mudar os dados')}
+      ${acao('transferir', 'transferir', '--cor-transferir', 'Transferir', 'Mudar um ou vários bens de setor')}
+      ${acao('desincorporar', 'baixa', '--cor-desincorporar', 'Desincorporar', 'Baixa do bem, com motivo e termo')}
     </div>
 
     <p class="secao">Cadastros</p>
@@ -42,9 +43,10 @@ export async function render(el) {
     </div>
 
     <p class="secao">Hoje, neste celular</p>
-    <div class="resumo">
+    <div class="resumo resumo--4">
       <div class="cartao"><b>${conta('incorporar')}</b><span>Incorporados</span></div>
       <div class="cartao"><b>${conta('alterar')}</b><span>Alterados</span></div>
+      <div class="cartao"><b>${conta('transferir')}</b><span>Transferidos</span></div>
       <div class="cartao"><b>${conta('desincorporar')}</b><span>Desincorp.</span></div>
     </div>
 
