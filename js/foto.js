@@ -1,4 +1,6 @@
-// Foto do bem: diminui no celular antes de guardar/enviar (≈150–300 KB).
+// Fotos e documentos do bem.
+// Na cópia local e na planilha, `bem.foto` e `bem.documentos` são endereços do Drive separados por espaço.
+// Arquivos novos ficam na operação da fila (`fotos: [{base64,mime}]`, `docs: [{base64,mime,paginas,previa}]`) até o envio.
 import { db } from './db.js';
 import { chamar } from './api.js';
 import { configurado } from './config.js';
@@ -19,29 +21,44 @@ export async function prepararFoto(arquivo) {
   return { base64: url.split(',')[1], mime: 'image/jpeg', url };
 }
 
-// ── Foto de um bem já cadastrado (para mostrar na ficha e alterar) ──
+/** Endereços (http) dentro do texto da célula. */
+export const links = (v) => String(v ?? '').split(/\s+/).filter((x) => /^https?:\/\//.test(x));
 
-const dataUrl = (f) => `data:${f.mime || 'image/jpeg'};base64,${f.base64}`;
+export const dataUrl = (f) => `data:${f.mime || 'image/jpeg'};base64,${f.base64}`;
+
+/** Fotos e documentos do bem que ainda esperam envio (na fila). */
+export async function pendentesDoBem(b) {
+  const n = chaveNum(b.patrimonio);
+  const op = (await db.todos('fila'))
+    .filter((o) => ['incorporar', 'alterar'].includes(o.action) && chaveNum(o.bem?.patrimonio) === n)
+    .sort((x, y) => x.criado - y.criado).pop();
+  if (!op) return { fotos: [], docs: [] };
+  return { fotos: op.fotos || (op.foto ? [op.foto] : []), docs: op.docs || [] };
+}
 
 /**
- * Devolve a foto do bem como data URL ('' se não tiver).
- * 1º a foto que ainda espera envio na fila; 2º a cópia guardada no celular; 3º baixa do Drive pelo Apps Script.
- * Lança erro se a foto existe mas não deu para baixar (sem internet etc.).
+ * Baixa um arquivo do Drive pelo Apps Script e devolve como data URL.
+ * Fotos ficam guardadas no celular (kv `foto:<url>`); documentos não (são maiores).
+ * Lança erro se não deu para baixar (sem internet etc.).
  */
-export async function fotoDoBem(b) {
-  const n = chaveNum(b.patrimonio);
-  const naFila = (await db.todos('fila'))
-    .filter((o) => o.foto && ['incorporar', 'alterar'].includes(o.action) && chaveNum(o.bem?.patrimonio) === n)
-    .sort((x, y) => x.criado - y.criado).pop();
-  if (naFila) return dataUrl(naFila.foto);
-  if (!/^https?:\/\//.test(b.foto || '')) return '';
-  const chave = 'foto:' + b.foto;
-  const guardada = await db.ler('kv', chave);
-  if (guardada) return guardada;
-  if (!navigator.onLine || !configurado()) throw new Error('Sem internet para baixar a foto.');
-  const r = await chamar('foto', { url: b.foto });
-  if (!r.ok) throw new Error(/desconhecida/i.test(r.erro || '') ? 'Atualize o Apps Script para ver a foto aqui.' : r.erro);
-  const url = dataUrl(r);
-  await db.gravar('kv', url, chave);
-  return url;
+export async function carregarArquivo(url, guardar = true) {
+  const chave = 'foto:' + url;
+  if (guardar) {
+    const guardada = await db.ler('kv', chave);
+    if (guardada) return guardada;
+  }
+  if (!navigator.onLine || !configurado()) throw new Error('Sem internet para baixar.');
+  const r = await chamar('foto', { url });
+  if (!r.ok) throw new Error(/desconhecida/i.test(r.erro || '') ? 'Atualize o Apps Script para ver aqui.' : r.erro);
+  const d = dataUrl(r);
+  if (guardar) await db.gravar('kv', d, chave);
+  return d;
+}
+
+/** Abre um PDF (data URL ou base64) numa nova aba. */
+export function abrirPdf(base64) {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  window.open(url, '_blank');
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }

@@ -36,10 +36,11 @@ export function escolher({ titulo, itens, criar, nomeNovo = 'novo' }) {
       const q = normalizar(busca.value);
       const achados = itens.filter((i) => normalizar(`${i.rotulo} ${i.detalhe || ''}`).includes(q)).slice(0, 150);
       const texto = busca.value.trim();
+      // "+ Cadastrar" fica no topo: cadastra sem sair do formulário (o que já foi preenchido não se perde)
       lista.innerHTML =
+        (criar ? `<li><button type="button" class="opcoes__criar" data-criar>${icone('mais')} ${texto ? `Cadastrar “${esc(texto)}”` : `Cadastrar ${esc(nomeNovo)}`}</button></li>` : '') +
         achados.map((i) => `<li><button type="button" data-i="${itens.indexOf(i)}">${esc(i.rotulo)}${i.detalhe ? `<small>${esc(i.detalhe)}</small>` : ''}</button></li>`).join('') +
-        (!achados.length ? `<li class="opcoes__vazio">${itens.length ? 'Nada encontrado' : 'Nenhum cadastro ainda.<br>Cadastre na aba <b>Cadastros</b>.'}</li>` : '') +
-        (criar ? `<li><button type="button" class="opcoes__criar" data-criar>${icone('mais')} ${texto ? `Cadastrar “${esc(texto)}”` : `Cadastrar ${esc(nomeNovo)}`}</button></li>` : '');
+        (!achados.length ? `<li class="opcoes__vazio">${itens.length ? 'Nada encontrado' : `Nenhum cadastro ainda.${criar ? '' : '<br>Cadastre na aba <b>Cadastros</b>.'}`}</li>` : '');
     };
 
     lista.addEventListener('click', async (e) => {

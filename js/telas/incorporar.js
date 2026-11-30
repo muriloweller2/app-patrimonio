@@ -5,9 +5,8 @@ import { registrar, recarregarDados, estado, alterarBem } from '../sync.js';
 import { escolherGrupo, escolherSubgrupo, locais, SITUACOES, rotuloCod } from '../cadastros.js';
 import { esc, normalizar, toast, botoesLimpar, botaoX } from '../ui.js';
 import { lerCodigo, lidoPorTexto } from '../leitor.js';
-import { prepararFoto, fotoDoBem } from '../foto.js';
-import { tirarFoto } from '../camera-foto.js';
-import { editarFoto } from '../editor-foto.js';
+import { anexosHtml, ligarAnexos } from '../anexos.js';
+import { campoDataHtml, ligarCampoData } from '../calendario.js';
 
 export const titulo = 'Incorporar';
 
@@ -59,6 +58,7 @@ export async function render(el, numeroEdicao = null) {
     <p class="sub">${editando ? 'Mude o que precisar e toque em Salvar alterações.' : 'Cadastrar um bem novo.'} <span class="obrig">*</span> obrigatório</p>
 
     <form id="form" class="cartao" novalidate autocomplete="off">
+      ${campoDataHtml('data')}
       <div class="campo" data-campo="patrimonio">
         <label for="patrimonio">Nº de Patrimônio <span class="obrig">*</span></label>
         <div class="com-botao">
@@ -101,18 +101,7 @@ export async function render(el, numeroEdicao = null) {
 
       ${seletor('local', 'Localização', true, 'Escolher setor')}
 
-      <div class="campo">
-        <span class="rotulo">Foto do bem <small class="dica">opcional</small></span>
-        <button type="button" class="botao botao--sec" id="foto">${icone('camera')} Tirar foto</button>
-        <p class="sub" id="foto-nota" hidden></p>
-        <div class="foto-previa" id="previa" hidden>
-          <img alt="Foto do bem">
-          <div class="foto-previa__acoes">
-            <button type="button" class="botao botao--sec botao--icone" id="editar-foto" aria-label="Editar foto">${icone('editar')}</button>
-            <button type="button" class="botao botao--sec botao--icone" id="tirar-foto" aria-label="Remover foto">${icone('lixeira')}</button>
-          </div>
-        </div>
-      </div>
+      ${anexosHtml()}
 
       <button class="botao botao--bloco botao--incorporar" type="submit" id="salvar">${editando ? `${icone('ok')} Salvar alterações` : `${icone('mais')} Salvar bem`}</button>
       ${editando ? '<button class="botao botao--sec botao--bloco" type="button" id="cancelar">Cancelar</button>' : ''}
@@ -181,28 +170,9 @@ export async function render(el, numeroEdicao = null) {
       } catch (e) { toast(e.message, 'erro'); }
     };
   });
-  // Foto: abre a câmera do celular; a foto é diminuída e mostrada em miniatura
-  let foto = null;
-  let fotoMudou = false; // na alteração: só envia foto se trocou ou tirou
-  function mostrarFoto() {
-    $('previa').hidden = !foto;
-    $('foto').innerHTML = `${icone('camera')} ${foto ? 'Trocar foto' : 'Tirar foto'}`;
-    if (foto) $('previa').querySelector('img').src = foto.url;
-  }
-  // Câmera própria (flash, foco, zoom) → editor (recortar, girar, texto) → foto diminuída para enviar
-  async function usarFoto(arquivo) {
-    if (!arquivo) return;
-    try {
-      const editado = await editarFoto(arquivo);
-      if (!editado) return;
-      foto = { ...(await prepararFoto(editado)), blob: editado };
-      fotoMudou = true;
-      mostrarFoto();
-    } catch { toast('Não consegui usar essa foto', 'erro'); }
-  }
-  $('foto').onclick = async () => usarFoto(await tirarFoto());
-  $('editar-foto').onclick = async () => foto && usarFoto(foto.blob || await (await fetch(foto.url)).blob());
-  $('tirar-foto').onclick = () => { foto = null; fotoMudou = true; mostrarFoto(); };
+  // Data (hoje, ou um dia anterior pelo calendário) e fotos/documentos
+  const data = ligarCampoData($('data'));
+  const anexos = ligarAnexos(el);
 
   // Avisa na hora se o nº já foi incorporado ou desincorporado (confere nos bens e nas desincorporações)
   function avisar(id, s) {
@@ -285,18 +255,24 @@ export async function render(el, numeroEdicao = null) {
     };
 
     if (editando) {
-      bem.foto = original.foto || '';
-      const mudou = fotoMudou || Object.keys(bem).some((k) => String(bem[k] ?? '') !== String(original[k] ?? ''));
+      bem.foto = anexos.fotosRemotas().join(' ');
+      bem.documentos = anexos.docsRemotos().join(' ');
+      const mudou = anexos.mudou || Object.keys(bem).some((k) => String(bem[k] ?? '') !== String(original[k] ?? ''));
       if (!mudou) { toast('Nada mudou', 'aviso'); return history.back(); }
       $('salvar').disabled = true;
-      await alterarBem(original.patrimonio, bem, !fotoMudou ? undefined : foto ? { base64: foto.base64, mime: foto.mime } : null);
+      await alterarBem(original.patrimonio, bem, anexos.novasFotos(), anexos.novosDocs(), data.paraEnvio());
       toast(`Nº ${bem.patrimonio} alterado ✓ · aguardando envio em Pendências`, 'ok');
       location.hash = `#/pesquisa?ver=${encodeURIComponent(bem.patrimonio)}`;
       return;
     }
 
     $('salvar').disabled = true;
-    await registrar('incorporar', foto ? { bem, foto: { base64: foto.base64, mime: foto.mime } } : { bem });
+    const op = { bem: { ...bem, foto: '', documentos: '' } };
+    const fotos = anexos.novasFotos(), docs = anexos.novosDocs();
+    if (fotos.length) op.fotos = fotos;
+    if (docs.length) op.docs = docs;
+    if (data.paraEnvio()) op.data = data.paraEnvio();
+    await registrar('incorporar', op);
     await db.gravar('kv', escolha.local, 'ultimaLocalizacao');
 
     // Limpa para o próximo bem, mantendo só a localização
@@ -305,7 +281,7 @@ export async function render(el, numeroEdicao = null) {
     atualizarSeletores();
     $('aviso-patrimonio').hidden = true;
     $('aviso-patrimonioAlt').hidden = true;
-    foto = null; mostrarFoto();
+    anexos.limpar(); // a data escolhida continua (vários bens do mesmo dia)
     $('salvar').disabled = false;
     $('patrimonio').focus();
 
@@ -323,15 +299,6 @@ export async function render(el, numeroEdicao = null) {
     if (doacao) doacao.checked = true;
     el.querySelectorAll('.entrada').forEach((i) => i.dispatchEvent(new Event('input'))); // mostra os "x" de limpar
     $('cancelar').onclick = () => history.back();
-    // Foto atual do bem
-    const nota = $('foto-nota');
-    if (/^https?:/.test(original.foto || '')) { nota.hidden = false; nota.textContent = 'Carregando a foto atual…'; }
-    fotoDoBem(original).then((url) => {
-      nota.hidden = true;
-      if (url && !fotoMudou) { foto = { url }; mostrarFoto(); }
-    }).catch((err) => {
-      nota.hidden = false;
-      nota.textContent = `A foto atual não carregou (${err.message}). Ela continua salva, a não ser que você tire outra.`;
-    });
+    anexos.carregar(original); // fotos e documentos atuais (Drive + aguardando envio)
   }
 }

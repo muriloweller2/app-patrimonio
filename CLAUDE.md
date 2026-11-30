@@ -59,9 +59,11 @@ Situação (valores pendentes), Incorporado por doação (sim/não), Localizaç�
 
 ## API do Apps Script
 POST (text/plain, JSON) `{token, action, ...}` ou `{token, action:'lote', ops:[...]}`. GET aceita o mesmo via query (usado no ping).
-Ações: `ping`, `dados`, `incorporar {id,quando,bem,foto?}`, `alterar {id,quando,bem,foto?}`, `desincorporar {id,quando,patrimonio,descricao}`,
+Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alterar {id,quando,data?,anterior,bem,fotos?,docs?}`, `desincorporar {id,quando,data?,patrimonio,descricao}`,
 `salvarGrupo/excluirGrupo`, `salvarSubgrupo/excluirSubgrupo`, `salvarLocal/excluirLocal` (salvar aceita `anterior` = chave antiga para renomear).
-`foto = {base64, mime}` → pasta "Patrimônio - Fotos" no Drive, link na coluna Foto.
+`fotos = [{base64, mime}]` → pasta "Patrimônio - Fotos"; `docs = [{base64, mime:'application/pdf', paginas}]` → pasta "Patrimônio - Documentos".
+`bem.foto`/`bem.documentos` = links do Drive separados por espaço (na alteração: os que ficam; os novos são somados). `foto` única (app antigo) ainda é aceita.
+`data` = aaaa-mm-dd escolhido no calendário, só quando não é hoje → planilha grava essa data e **Hora em branco**.
 
 ## Etapas
 1. Campos e planilha (definir campos iguais ao Wareline) + Apps Script + teste de conexão
@@ -146,3 +148,17 @@ Ações: `ping`, `dados`, `incorporar {id,quando,bem,foto?}`, `alterar {id,quand
   **Desincorporação tira a linha de Bens** e grava todos os campos em Desincorporações ([Data, Hora, ...ROTULOS, Lançado, ID]);
   `lerDados` devolve esses como bens DESINCORPORADO para a Pesquisa. `migrarDesincorporados()` (flag `MIGRACAO_DES`) converte a aba antiga.
   Testado com simulação do Sheets em Node (scratchpad mock.js/teste_bens.js), não na planilha real.
+
+- 2026-11-30 (Codigo.gs `2026-11-30`, SW v28) — pedidos do usuário:
+  1. **"+ Cadastrar" no topo das listas** de Grupo/Subgrupo/Localização (`escolher` com `criar`): cadastra sem sair do formulário; texto da busca vira o nome.
+  2. **Campo Data** (`js/calendario.js`): botão no topo do formulário Incorporar/Alterar, calendário em janela (sem dias futuros), destaque amarelo quando não é hoje;
+     após salvar a data escolhida continua. Desincorporar/Transferir ainda não existem no app → usar `campoDataHtml/ligarCampoData` quando forem feitas.
+  3. **Várias fotos** (`js/anexos.js`, grade 3 colunas, tocar = editar, x = remover): planilha = **uma célula "FOTO 1 · FOTO 2 · FOTO 3"**, cada palavra um link
+     (`textoLinks`/`urlsDoRich`/`mascarar(range, rotuloDe)` no Codigo.gs). Ficha da Pesquisa: fotos lado a lado (deslizar).
+  4. **Scanner de documentos** (`js/scanner.js` telas, `js/scanner-imagem.js` achar folha (Otsu + maior região clara) / endireitar (perspectiva) / realçar (fundo branco),
+     `js/pdf.js` PDF com JPEGs sem biblioteca): contorno ao vivo, ajuste dos 4 cantos com lupa, modos Documento/Cinza/Original, girar, várias páginas → 1 PDF.
+     Vários documentos por bem; coluna nova **Documentos** depois de Foto em Bens/Incorporações/Desincorporações (`migrarDocumentos`, flag `MIGRACAO_DOCS`),
+     célula "DOCUMENTO" ou "DOCUMENTO 1 · DOCUMENTO 2". Abrir: pendente = PDF do celular; enviado = link do Drive.
+  Fila: `alterarBem(anterior, bem, fotos, docs, data)` junta numa operação pendente do mesmo bem; pacotes de envio por tamanho (~4 MB); timeout da API 90 s.
+  Testes: Node (detecção da folha erro ≤ 4 px, endireitar/realçar ~0,3 s no PC, PDF com estrutura válida, sintaxe e imports). **Telas não testadas no navegador**
+  (o servidor local foi bloqueado e o Chrome headless não roda módulos abertos do disco). **Aguardando teste real.**

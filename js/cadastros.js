@@ -19,8 +19,8 @@ async function gravar(action, dados, msg) {
 const camposCodNome = (x = {}) => [{ nome: 'nome', rotulo: 'Nome', valor: x.nome }];
 
 // ── Grupos ──
-export async function novoGrupo() {
-  const v = await formulario({ titulo: 'Novo grupo', campos: camposCodNome() });
+export async function novoGrupo(nome = '') {
+  const v = await formulario({ titulo: 'Novo grupo', campos: camposCodNome({ nome }) });
   if (!v) return null;
   const d = await lerDados();
   if (d.grupos.some((g) => mesmo(g.nome, v.nome))) return toast('Já existe um grupo com esse nome', 'erro'), null;
@@ -46,12 +46,12 @@ export async function editarGrupo(g) {
 
 export async function escolherGrupo() {
   const d = await lerDados();
-  return escolher({ titulo: 'Grupo', itens: d.grupos.map((g) => ({ ...g, rotulo: rotuloCod(g) })) });
+  return escolher({ titulo: 'Grupo', itens: d.grupos.map((g) => ({ ...g, rotulo: rotuloCod(g) })), criar: novoGrupo, nomeNovo: 'novo grupo' });
 }
 
 // ── Subgrupos ──
-export async function novoSubgrupo(grupo) {
-  const v = await formulario({ titulo: 'Novo subgrupo', nota: `Grupo: ${grupo.nome}`, campos: camposCodNome() });
+export async function novoSubgrupo(grupo, nome = '') {
+  const v = await formulario({ titulo: 'Novo subgrupo', nota: `Grupo: ${grupo.nome}`, campos: camposCodNome({ nome }) });
   if (!v) return null;
   const d = await lerDados();
   if (d.subgrupos.some((s) => mesmo(s.grupo, grupo.nome) && mesmo(s.nome, v.nome))) {
@@ -83,6 +83,7 @@ export async function escolherSubgrupo(grupo) {
   return escolher({
     titulo: `Subgrupo — ${grupo.nome}`,
     itens: d.subgrupos.filter((s) => mesmo(s.grupo, grupo.nome)).map((s) => ({ ...s, rotulo: rotuloCod(s) })),
+    criar: (texto) => novoSubgrupo(grupo, texto), nomeNovo: 'novo subgrupo',
   });
 }
 
@@ -91,8 +92,8 @@ export const SITUACOES = ['ÓTIMO', 'BOM', 'REGULAR', 'RUIM', 'PÉSSIMO'];
 
 // ── Lista só com nome (Localizações) ──
 function listaSimples({ lista, sufixo, nome, novoNome, rotulo }) {
-  const novo = async () => {
-    const v = await formulario({ titulo: novoNome, campos: [{ nome: 'nome', rotulo }] });
+  const novo = async (texto = '') => {
+    const v = await formulario({ titulo: novoNome, campos: [{ nome: 'nome', rotulo, valor: texto }] });
     if (!v) return null;
     const d = await lerDados();
     if (d[lista].some((x) => mesmo(x, v.nome))) return toast(`Essa ${nome} já existe`, 'erro'), null;
@@ -114,7 +115,7 @@ function listaSimples({ lista, sufixo, nome, novoNome, rotulo }) {
   };
   const escolherItem = async () => {
     const d = await lerDados();
-    return escolher({ titulo: rotulo, itens: d[lista].map((x) => ({ nome: x, rotulo: x })) });
+    return escolher({ titulo: rotulo, itens: d[lista].map((x) => ({ nome: x, rotulo: x })), criar: novo, nomeNovo: `nova ${nome}` });
   };
   return { novo, editar, escolher: escolherItem };
 }

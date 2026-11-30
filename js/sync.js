@@ -27,17 +27,25 @@ export async function registrar(action, dados) {
 }
 
 /**
- * Alteração de um bem (tela Alterar). `anterior` = nº antes da alteração; `foto` = {base64,mime} se trocou, null se tirou, undefined se não mexeu.
- * Se o bem ainda nem foi enviado (incorporação na fila), corrige a própria incorporação em vez de criar uma alteração.
+ * Alteração de um bem (tela Alterar). `anterior` = nº antes da alteração.
+ * `bem.foto`/`bem.documentos` = links do Drive que ficam; `fotos`/`docs` = arquivos novos (a fila guarda até enviar);
+ * `data` = dia escolhido no calendário (só quando não é hoje).
+ * Se o bem ainda tem operação na fila (incorporação ou alteração não enviada), corrige ela mesma em vez de criar outra:
+ * assim os arquivos novos ficam num lugar só e o que foi removido some de verdade.
  */
-export async function alterarBem(anterior, bem, foto) {
-  const fila = await db.todos('fila');
-  const inc = fila.find((o) => o.action === 'incorporar' && chaveNum(o.bem?.patrimonio) === chaveNum(anterior));
-  if (foto === null) bem = { ...bem, foto: '' };
-  if (!inc) return registrar('alterar', foto ? { anterior, bem, foto } : { anterior, bem });
-  const op = { ...inc, bem: { ...inc.bem, ...bem }, estado: 'pendente', erro: null };
-  if (foto) op.foto = foto;
-  else if (foto === null) delete op.foto;
+export async function alterarBem(anterior, bem, fotos = [], docs = [], data) {
+  const pend = (await db.todos('fila'))
+    .filter((o) => ['incorporar', 'alterar'].includes(o.action) && chaveNum(o.bem?.patrimonio) === chaveNum(anterior))
+    .sort((a, b) => a.criado - b.criado).pop();
+  const comArquivos = (o) => {
+    delete o.foto; // formato antigo (uma foto só)
+    if (fotos.length) o.fotos = fotos; else delete o.fotos;
+    if (docs.length) o.docs = docs; else delete o.docs;
+    return o;
+  };
+  if (!pend) return registrar('alterar', comArquivos({ anterior, bem, ...(data ? { data } : {}) }));
+  const op = comArquivos({ ...pend, bem: { ...pend.bem, ...bem }, estado: 'pendente', erro: null });
+  if (pend.action === 'alterar') { if (data) op.data = data; else delete op.data; } // a incorporação mantém a própria data
   await db.gravar('fila', op);
   const h = await db.ler('historico', op.id);
   if (h) await db.gravar('historico', { ...h, patrimonio: bem.patrimonio, descricao: bem.descricao });
@@ -82,7 +90,8 @@ export async function enviar(manual = false) {
   try {
     const fila = (await db.todos('fila')).filter((o) => o.estado !== 'erro').sort((a, b) => a.criado - b.criado);
     for (const pacote of emPacotes(fila)) {
-      const ops = pacote.map(({ estado, criado, erro, ...o }) => o);
+      // A miniatura do documento (previa) só serve no celular: não vai para a planilha
+      const ops = pacote.map(({ estado, criado, erro, ...o }) => (o.docs ? { ...o, docs: o.docs.map(({ previa, ...d }) => d) } : o));
       const r = await chamar('lote', { ops });
       if (!r.ok) throw new Error(r.erro);
       if (!r.versao) versaoAntiga = true;
@@ -141,14 +150,19 @@ export async function tentarTodos() {
   await enviar(true);
 }
 
-/** Divide a fila em pacotes com no máximo 4 fotos (fotos demoram para subir ao Drive). */
-function emPacotes(fila, maxFotos = 4) {
+/** Tamanho (aprox., em caracteres base64) dos arquivos de uma operação. */
+const peso = (op) => [...(op.fotos || []), ...(op.docs || []), ...(op.foto ? [op.foto] : [])]
+  .reduce((t, a) => t + (a.base64?.length || 0), 0);
+
+/** Divide a fila em pacotes de até ~4 MB de arquivos (fotos e PDFs demoram para subir ao Drive). */
+function emPacotes(fila, max = 4e6) {
   const pacotes = [];
-  let atual = [], fotos = 0;
+  let atual = [], soma = 0;
   for (const op of fila) {
-    if (op.foto && fotos >= maxFotos) { pacotes.push(atual); atual = []; fotos = 0; }
+    const p = peso(op);
+    if (atual.length && soma + p > max) { pacotes.push(atual); atual = []; soma = 0; }
     atual.push(op);
-    if (op.foto) fotos++;
+    soma += p;
   }
   if (atual.length) pacotes.push(atual);
   return pacotes;

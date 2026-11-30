@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-27f';
+const VERSAO_SCRIPT = '2026-11-30';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -34,6 +34,7 @@ const CAMPOS = [
   ['doacao', 'Doação'],
   ['localizacao', 'Localização'],
   ['foto', 'Foto'],
+  ['documentos', 'Documentos'],
 ];
 const ROTULOS = CAMPOS.map(c => c[1]);
 const SITUACOES = ['ÓTIMO', 'BOM', 'REGULAR', 'RUIM', 'PÉSSIMO'];
@@ -91,6 +92,7 @@ function processar(req) {
   try {
     migrarPlanilha();
     migrarFotos();
+    migrarDocumentos(); // antes de migrarDesincorporados, que reescreve a aba Bens
     migrarDesincorporados();
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
@@ -146,15 +148,16 @@ function incorporar(op) {
   conferirNovo(b.patrimonio);
   if (b.patrimonioAlt) conferirAlternativo(b.patrimonioAlt, b.patrimonio);
 
-  if (op.foto) b.foto = salvarFoto(op.foto, b.patrimonio);
-  const m = momento(op.quando);
+  b.foto = salvarArquivos(novasFotos(op), b.patrimonio, 'foto').join(' ');
+  b.documentos = salvarArquivos(op.docs, b.patrimonio, 'doc').join(' ');
+  const m = momento(op.quando, op.data);
   const valores = CAMPOS.map(c => b[c[0]] || '');
 
   const shB = aba(ABAS.BENS);
   shB.appendRow([...valores, 'ATIVO', m.dataHora, ''].map(fixo));
-  mascararFotos(shB.getRange(shB.getLastRow(), 1, 1, CAMPOS.length));
+  mascarar(shB.getRange(shB.getLastRow(), 1, 1, CAMPOS.length), (i, j) => rotuloColuna(ROTULOS[j]));
   registrar(ABAS.INC, [m.data, m.hora, ...valores, false, op.id || '']);
-  return { msg: 'Incorporado', foto: b.foto || '' };
+  return { msg: 'Incorporado', foto: b.foto, documentos: b.documentos };
 }
 
 function alterar(op) {
@@ -171,12 +174,22 @@ function alterar(op) {
     conferirLivre(novo.patrimonioAlt, linha, 'Nº alternativo ');
   }
 
-  if (op.foto) novo.foto = salvarFoto(op.foto, novo.patrimonio);
   const sh = aba(ABAS.BENS);
-  const atual = sh.getRange(linha, 1, 1, CAMPOS.length).getDisplayValues()[0];
+  const atual = valoresDoBem(sh, linha);
   const iFoto = CAMPOS.findIndex(c => c[0] === 'foto');
-  atual[iFoto] = urlDaCelula(sh.getRange(linha, iFoto + 1));
-  const m = momento(op.quando);
+  const iDocs = CAMPOS.findIndex(c => c[0] === 'documentos');
+  // Fotos/documentos: o app manda os links que ficam (bem.foto / bem.documentos) e os arquivos novos (fotos / docs)
+  if (op.fotos && op.fotos.length) {
+    const base = 'foto' in novo ? links(novo.foto) : links(atual[iFoto]);
+    novo.foto = base.concat(salvarArquivos(op.fotos, novo.patrimonio, 'foto')).join(' ');
+  } else if (op.foto) {
+    novo.foto = salvarArquivos([op.foto], novo.patrimonio, 'foto')[0]; // app antigo: troca a foto única
+  }
+  if (op.docs && op.docs.length) {
+    const base = 'documentos' in novo ? links(novo.documentos) : links(atual[iDocs]);
+    novo.documentos = base.concat(salvarArquivos(op.docs, novo.patrimonio, 'doc')).join(' ');
+  }
+  const m = momento(op.quando, op.data);
   const descricao = novo.descricao || atual[CAMPOS.findIndex(c => c[0] === 'descricao')];
   let mudancas = 0;
 
@@ -185,14 +198,14 @@ function alterar(op) {
     const antes = String(atual[i] || '');
     const depois = String(novo[chave] || '');
     if (antes === depois) return;
-    sh.getRange(linha, i + 1).setValue(fixo(depois));
-    if (chave === 'foto') mascararFotos(sh.getRange(linha, i + 1));
+    if (COLS_LINK[rotulo] && depois) sh.getRange(linha, i + 1).setRichTextValue(textoLinks(depois, COLS_LINK[rotulo]));
+    else sh.getRange(linha, i + 1).setValue(fixo(depois));
     registrar(ABAS.ALT, [m.data, m.hora, novo.patrimonio, descricao, rotulo, antes, depois, false, op.id || '']);
     mudancas++;
   });
 
   if (mudancas) sh.getRange(linha, CABECALHOS[ABAS.BENS].length).setValue(m.dataHora);
-  return { msg: mudancas ? mudancas + ' campo(s) alterado(s)' : 'Nada mudou', mudancas, foto: novo.foto || '' };
+  return { msg: mudancas ? mudancas + ' campo(s) alterado(s)' : 'Nada mudou', mudancas };
 }
 
 /** Na alteração: o número não pode pertencer a OUTRO bem (a própria linha pode). */
@@ -209,7 +222,7 @@ function desincorporar(op) {
   if (!patrimonio) throw new Error('Informe o nº de patrimônio.');
   if (jaProcessado(ABAS.DES, op.id)) return { msg: 'Já enviado antes', duplicado: true };
 
-  const m = momento(op.quando);
+  const m = momento(op.quando, op.data);
   const iDesc = CAMPOS.findIndex(c => c[0] === 'descricao');
   const des = acharDesincorporado(patrimonio);
   if (des) throw new Error('Patrimônio ' + patrimonio + ' já foi desincorporado em ' + des.data + '.');
@@ -411,29 +424,57 @@ function registrar(nome, linha) {
   sh.appendRow(linha.map(fixo));
   const r = sh.getLastRow();
   sh.getRange(r, 1).setNumberFormat('dd/mm/yyyy');
-  sh.getRange(r, CABECALHOS[nome].indexOf(LANCADO) + 1).insertCheckboxes();
-  mascararFotos(sh.getRange(r, 1, 1, linha.length));
+  const cab = CABECALHOS[nome];
+  sh.getRange(r, cab.indexOf(LANCADO) + 1).insertCheckboxes();
+  // Em Alterações, o rótulo do link vem da coluna Campo (Foto ou Documentos)
+  const rotuloDe = nome === ABAS.ALT ? () => rotuloColuna(linha[cab.indexOf('Campo')]) : (i, j) => rotuloColuna(cab[j]);
+  mascarar(sh.getRange(r, 1, 1, linha.length), rotuloDe);
 }
 
-// ── Foto: a célula mostra "FOTO" e o endereço fica no link ──
+// ── Fotos e documentos: a célula mostra "FOTO 1 · FOTO 2" (ou "DOCUMENTO") e cada palavra é um link ──
+// No app e no script, o valor é a lista de endereços separados por espaço.
 const EH_FOTO = /^https:\/\/drive\.google\.com\//;
+const COLS_LINK = { 'Foto': 'FOTO', 'Documentos': 'DOCUMENTO' };
+const rotuloColuna = (c) => COLS_LINK[c] || 'FOTO';
 
-/** Troca os endereços de foto do Drive no intervalo por um link escrito "FOTO" (só nas células que têm foto). */
-function mascararFotos(range) {
+/** Endereços do Drive dentro de um texto (separados por espaço). */
+function links(v) {
+  return String(v || '').split(/\s+/).map(x => x.replace(/^'/, '')).filter(x => EH_FOTO.test(x));
+}
+
+/** Texto com um link por arquivo: "FOTO" (um só) ou "FOTO 1 · FOTO 2 · FOTO 3". */
+function textoLinks(valor, rotulo) {
+  const urls = links(valor);
+  const rt = SpreadsheetApp.newRichTextValue();
+  if (!urls.length) return rt.setText(String(valor || '').replace(/^'/, '')).build();
+  const partes = urls.map((u, i) => (urls.length === 1 ? rotulo : rotulo + ' ' + (i + 1)));
+  rt.setText(partes.join(' · '));
+  let pos = 0;
+  partes.forEach((p, i) => { rt.setLinkUrl(pos, pos + p.length, urls[i]); pos += p.length + 3; });
+  return rt.build();
+}
+
+/** Troca os endereços do Drive no intervalo pelos links com rótulo. rotuloDe(i, j) diz se é FOTO ou DOCUMENTO. */
+function mascarar(range, rotuloDe) {
   const v = range.getDisplayValues();
   v.forEach((linha, i) => linha.forEach((x, j) => {
     if (!EH_FOTO.test(x)) return;
-    range.getCell(i + 1, j + 1).setRichTextValue(SpreadsheetApp.newRichTextValue().setText('FOTO').setLinkUrl(x).build());
+    range.getCell(i + 1, j + 1).setRichTextValue(textoLinks(x, rotuloDe ? rotuloDe(i, j) : 'FOTO'));
   }));
 }
 
-/** Endereço guardado na célula: o link (se mascarada) ou o próprio texto. */
-function urlDaCelula(cel) {
-  const rt = cel.getRichTextValue();
-  return (rt && rt.getLinkUrl()) || cel.getDisplayValue();
+/** Endereços guardados num valor rico: todos os links (separados por espaço) ou o próprio texto. */
+function urlsDoRich(rt, txt) {
+  const us = [];
+  if (rt) rt.getRuns().forEach(run => { const u = run.getLinkUrl(); if (u && us.indexOf(u) < 0) us.push(u); });
+  return us.length ? us.join(' ') : txt;
 }
 
-/** Linhas de Bens com o endereço real da foto (e não o texto "FOTO"). */
+function urlDaCelula(cel) {
+  return urlsDoRich(cel.getRichTextValue(), cel.getDisplayValue());
+}
+
+/** Linhas de Bens com os endereços reais (e não o texto "FOTO"). */
 function linhasBens(ss) {
   const sh = ss.getSheetByName(ABAS.BENS);
   const iStatus = CABECALHOS[ABAS.BENS].indexOf('Status');
@@ -441,25 +482,24 @@ function linhasBens(ss) {
   return linhasComFoto(sh).filter(r => texto(r[0]) && texto(r[iStatus]));
 }
 
-/** Todas as linhas (da 2ª em diante) com o endereço real da foto na coluna "Foto". */
+/** Todas as linhas (da 2ª em diante) com os endereços reais nas colunas Foto e Documentos. */
 function linhasComFoto(sh) {
   if (!sh || sh.getLastRow() < 2) return [];
   const n = sh.getLastRow() - 1;
   const r = sh.getRange(2, 1, n, sh.getLastColumn()).getDisplayValues();
-  const col = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].indexOf('Foto');
-  if (col < 0) return r;
-  sh.getRange(2, col + 1, n, 1).getRichTextValues().forEach((x, i) => {
-    const url = x[0] && x[0].getLinkUrl();
-    if (url) r[i][col] = url;
+  const cab = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+  Object.keys(COLS_LINK).forEach(nome => {
+    const col = cab.indexOf(nome);
+    if (col < 0) return;
+    sh.getRange(2, col + 1, n, 1).getRichTextValues().forEach((x, i) => (r[i][col] = urlsDoRich(x[0], r[i][col])));
   });
   return r;
 }
 
-/** Os campos de um bem (linha da aba Bens), com o endereço real da foto. */
+/** Os campos de um bem (linha da aba Bens), com os endereços reais das fotos e documentos. */
 function valoresDoBem(sh, linha) {
   const v = sh.getRange(linha, 1, 1, CAMPOS.length).getDisplayValues()[0];
-  const iFoto = CAMPOS.findIndex(c => c[0] === 'foto');
-  v[iFoto] = urlDaCelula(sh.getRange(linha, iFoto + 1));
+  CAMPOS.forEach((c, i) => { if (COLS_LINK[c[1]]) v[i] = urlDaCelula(sh.getRange(linha, i + 1)); });
   return v;
 }
 
@@ -485,7 +525,6 @@ function organizarBens(ss) {
   const L = cab.length;
   const iStatus = cab.indexOf('Status');
   const iLocal = cab.indexOf('Localização');
-  const iFoto = cab.indexOf('Foto');
   const bens = linhasBens(ss).filter(r => r[iStatus] !== 'DESINCORPORADO').map(r => r.slice(0, L));
 
   // Linha 2: escolha da ordem
@@ -528,12 +567,12 @@ function organizarBens(ss) {
   if (titulos.length) sh.getRangeList(titulos.map(a1)).setBackground(COR_SETOR).setFontWeight('bold');
   if (amarelas.length) sh.getRangeList(amarelas.map(a1)).setBackground(COR_SETOR);
 
-  // Foto como "FOTO" com link, numa chamada só
-  sh.getRange(3, iFoto + 1, linhas.length, 1).setRichTextValues(linhas.map(r => {
-    const url = String(r[iFoto]).replace(/^'/, '');
-    const rt = SpreadsheetApp.newRichTextValue();
-    return [EH_FOTO.test(url) ? rt.setText('FOTO').setLinkUrl(url).build() : rt.setText(url).build()];
-  }));
+  // Fotos e documentos como links ("FOTO 1 · FOTO 2"), uma chamada por coluna
+  Object.keys(COLS_LINK).forEach(nome => {
+    const col = cab.indexOf(nome);
+    if (col < 0) return;
+    sh.getRange(3, col + 1, linhas.length, 1).setRichTextValues(linhas.map(r => [textoLinks(r[col], COLS_LINK[nome])]));
+  });
 
   // Linha 2: "Ordenar por" com lista
   sh.getRange('A2').setValue('Ordenar por:').setFontWeight('bold');
@@ -582,7 +621,7 @@ function migrarDesincorporados() {
       const j = desNums.indexOf(chaveNum(r[0]));
       if (j >= 0) {
         sh.getRange(j + 2, 3, 1, campos.length).setValues([campos.map(fixo)]);
-        mascararFotos(sh.getRange(j + 2, 3, 1, campos.length));
+        mascarar(sh.getRange(j + 2, 3, 1, campos.length), (i, k) => rotuloColuna(ROTULOS[k]));
       } else {
         const m = momento();
         registrar(ABAS.DES, [m.data, m.hora, ...campos, false, '']);
@@ -595,29 +634,57 @@ function migrarDesincorporados() {
 }
 
 /** Data/hora da operação no fuso da planilha. Usa o horário em que foi feita no celular (mesmo se enviada depois). */
-function momento(quando) {
+/**
+ * `data` (aaaa-mm-dd, opcional) = dia escolhido no app. Se for outro dia (anterior), a hora fica em branco,
+ * porque a hora do envio não seria a verdadeira.
+ */
+function momento(quando, data) {
   const d = quando ? new Date(quando) : new Date();
   const tz = planilha().getSpreadsheetTimeZone();
-  const [y, mo, dia] = Utilities.formatDate(d, tz, 'yyyy-MM-dd').split('-').map(Number);
+  const hoje = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+  const outroDia = /^\d{4}-\d{2}-\d{2}$/.test(data || '') && data !== hoje ? data : '';
+  const [y, mo, dia] = (outroDia || hoje).split('-').map(Number);
+  const dd = ('0' + dia).slice(-2) + '/' + ('0' + mo).slice(-2) + '/' + y;
   return {
     data: (Date.UTC(y, mo - 1, dia) - Date.UTC(1899, 11, 30)) / 86400000, // número de série de data do Sheets
-    hora: Utilities.formatDate(d, tz, 'HH:mm'),
-    dataHora: Utilities.formatDate(d, tz, 'dd/MM/yyyy HH:mm'),
+    hora: outroDia ? '' : Utilities.formatDate(d, tz, 'HH:mm'),
+    dataHora: outroDia ? dd : Utilities.formatDate(d, tz, 'dd/MM/yyyy HH:mm'),
   };
 }
 
-function salvarFoto(foto, patrimonio) {
+/** Fotos do app antigo vinham em `foto`; as novas vêm na lista `fotos`. */
+function novasFotos(op) {
+  return op.fotos || (op.foto ? [op.foto] : []);
+}
+
+const PASTAS = {
+  foto: ['PASTA_FOTOS_ID', 'Patrimônio - Fotos'],
+  doc: ['PASTA_DOCS_ID', 'Patrimônio - Documentos'],
+};
+
+function pastaDe(tipo) {
+  const [prop, nome] = PASTAS[tipo];
   const props = PropertiesService.getScriptProperties();
-  let pasta;
   try {
-    pasta = DriveApp.getFolderById(props.getProperty('PASTA_FOTOS_ID'));
+    return DriveApp.getFolderById(props.getProperty(prop));
   } catch (err) {
-    pasta = DriveApp.createFolder('Patrimônio - Fotos');
-    props.setProperty('PASTA_FOTOS_ID', pasta.getId());
+    const pasta = DriveApp.createFolder(nome);
+    props.setProperty(prop, pasta.getId());
+    return pasta;
   }
-  const nome = patrimonio + '_' + Utilities.formatDate(new Date(), 'GMT', 'yyyyMMdd-HHmmss') + '.jpg';
-  const blob = Utilities.newBlob(Utilities.base64Decode(foto.base64), foto.mime || 'image/jpeg', nome);
-  return pasta.createFile(blob).getUrl();
+}
+
+/** Salva fotos (JPEG) ou documentos (PDF) no Drive e devolve os endereços, na mesma ordem. */
+function salvarArquivos(lista, patrimonio, tipo) {
+  if (!lista || !lista.length) return [];
+  const pasta = pastaDe(tipo);
+  const quando = Utilities.formatDate(new Date(), 'GMT', 'yyyyMMdd-HHmmss');
+  return lista.map((a, i) => {
+    const ext = /pdf/.test(a.mime || '') ? '.pdf' : '.jpg';
+    const nome = patrimonio + (tipo === 'doc' ? '_DOC_' : '_') + quando + '_' + (i + 1) + ext;
+    const blob = Utilities.newBlob(Utilities.base64Decode(a.base64), a.mime || 'image/jpeg', nome);
+    return pasta.createFile(blob).getUrl();
+  });
 }
 
 /** Devolve a foto do bem (só arquivos da pasta do app) para o app mostrar na ficha. */
@@ -625,11 +692,12 @@ function lerFoto(url) {
   const m = String(url || '').match(/\/d\/([-\w]{20,})/) || String(url || '').match(/[?&]id=([-\w]{20,})/);
   if (!m) throw new Error('Link de foto inválido.');
   const arq = DriveApp.getFileById(m[1]);
-  const pastaId = PropertiesService.getScriptProperties().getProperty('PASTA_FOTOS_ID');
+  const props = PropertiesService.getScriptProperties();
+  const pastas = [props.getProperty('PASTA_FOTOS_ID'), props.getProperty('PASTA_DOCS_ID')];
   let daPasta = false;
   const pais = arq.getParents();
-  while (pais.hasNext()) if (pais.next().getId() === pastaId) daPasta = true;
-  if (!daPasta) throw new Error('Essa foto não está na pasta do app.');
+  while (pais.hasNext()) if (pastas.indexOf(pais.next().getId()) >= 0) daPasta = true;
+  if (!daPasta) throw new Error('Esse arquivo não está nas pastas do app.');
   const b = arq.getBlob();
   return { base64: Utilities.base64Encode(b.getBytes()), mime: b.getContentType() || 'image/jpeg' };
 }
@@ -644,11 +712,11 @@ function ajustarLarguras(sh, linhaCab) {
   const cab = sh.getRange(linhaCab || 1, 1, 1, n).getDisplayValues()[0];
   sh.autoResizeColumns(1, n);
   cab.forEach((c, i) => {
-    const max = c === 'Foto' ? 70 : /Descri|Especifica|Detalhe|Valor|Novo valor/.test(c) ? 320 : 240;
+    const max = COLS_LINK[c] ? 260 : /Descri|Especifica|Detalhe|Valor|Novo valor/.test(c) ? 320 : 240;
     const w = sh.getColumnWidth(i + 1);
     const novo = Math.min(Math.max(w + 12, 70), max);
     if (novo !== w) sh.setColumnWidth(i + 1, novo);
-    if (c === 'Foto') sh.getRange(1, i + 1, sh.getMaxRows(), 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+    if (COLS_LINK[c]) sh.getRange(1, i + 1, sh.getMaxRows(), 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
   });
 }
 
@@ -683,9 +751,27 @@ function migrarFotos() {
   const ss = planilha();
   [ABAS.BENS, ABAS.INC, ABAS.ALT].forEach(nome => {
     const sh = ss.getSheetByName(nome);
-    if (sh && sh.getLastRow() > 1) mascararFotos(sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()));
+    if (sh && sh.getLastRow() > 1) mascarar(sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()));
   });
   props.setProperty('MIGRACAO_FOTO', 'feito');
+}
+
+/** Coluna "Documentos" logo depois de "Foto" em Bens, Incorporações e Desincorporações. Roda uma vez. */
+function migrarDocumentos() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_DOCS') === 'feito') return;
+  const ss = planilha();
+  [ABAS.BENS, ABAS.INC, ABAS.DES].forEach(nome => {
+    const sh = ss.getSheetByName(nome);
+    if (!sh || sh.getLastColumn() < 1) return;
+    const cab = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+    const iFoto = cab.indexOf('Foto');
+    if (iFoto < 0 || cab.indexOf('Documentos') >= 0) return;
+    sh.insertColumnAfter(iFoto + 1);
+    sh.getRange(2, iFoto + 2, Math.max(sh.getMaxRows() - 1, 1), 1).clearDataValidations().clearFormat();
+    sh.getRange(1, iFoto + 2).setValue('Documentos').setFontWeight('bold').setBackground('#1f4e5f').setFontColor('#ffffff');
+  });
+  props.setProperty('MIGRACAO_DOCS', 'feito');
 }
 
 // ───────────────────────── Configuração (rodar uma vez) ─────────────────────────
@@ -706,6 +792,7 @@ function configurarPlanilha() {
   props.setProperty('PLANILHA_ID', ss.getId());
   migrarPlanilha(); // antes de gravar os cabeçalhos novos
   migrarFotos();
+  migrarDocumentos();
   migrarDesincorporados();
 
   Object.keys(CABECALHOS).forEach(nome => {
@@ -825,7 +912,8 @@ function escreverBloco(sh, linha, titulo, cab, linhas, largura) {
   }
   if (linhas.length) {
     sh.getRange(linha, 1, linhas.length, largura).setNumberFormat('@').setValues(linhas);
-    mascararFotos(sh.getRange(linha, 1, linhas.length, largura));
+    mascarar(sh.getRange(linha, 1, linhas.length, largura),
+      cab ? (i, j) => rotuloColuna(cab[j]) : (i) => rotuloColuna(linhas[i][0]));
     linha += linhas.length;
   }
   return linha + 1;
@@ -867,8 +955,10 @@ function preencherConsulta(ss) {
   const cabInc = CABECALHOS[ABAS.INC];
   linhasDe(ss, ABAS.INC).filter(r => mesmo(r[2])).forEach(r =>
     hist.push([r[0], r[1], 'Incorporação', r[cabInc.indexOf('Descrição')] + ' – ' + r[cabInc.indexOf('Localização')]]));
-  linhasDe(ss, ABAS.ALT).filter(r => mesmo(r[2])).forEach(r =>
-    hist.push([r[0], r[1], 'Alteração', r[4] + ': ' + (r[5] || '(vazio)') + ' → ' + (r[6] || '(vazio)')]));
+  const contar = (v) => (v ? v.split('·').length : 0); // "FOTO 1 · FOTO 2" = 2
+  linhasDe(ss, ABAS.ALT).filter(r => mesmo(r[2])).forEach(r => hist.push([r[0], r[1], 'Alteração', COLS_LINK[r[4]]
+    ? r[4] + ': ' + contar(r[5]) + ' → ' + contar(r[6]) + ' arquivo(s)'
+    : r[4] + ': ' + (r[5] || '(vazio)') + ' → ' + (r[6] || '(vazio)')]));
   const iDesDesc = CABECALHOS[ABAS.DES].indexOf('Descrição');
   linhasDe(ss, ABAS.DES).filter(r => mesmo(r[2])).forEach(r =>
     hist.push([r[0], r[1], 'Desincorporação', r[iDesDesc]]));
@@ -905,7 +995,7 @@ function preencherPorSetor(ss) {
   if (!setor) return;
 
   const cab = CABECALHOS[ABAS.BENS];
-  const cols = ['Nº Patrimônio', 'Nº Patrimônio Alt.', 'Descrição', 'Grupo', 'Subgrupo', 'Marca', 'Modelo', 'Nº Série', 'Situação', 'Foto'];
+  const cols = ['Nº Patrimônio', 'Nº Patrimônio Alt.', 'Descrição', 'Grupo', 'Subgrupo', 'Marca', 'Modelo', 'Nº Série', 'Situação', 'Foto', 'Documentos'];
   const idx = cols.map(c => cab.indexOf(c));
   const iLocal = cab.indexOf('Localização');
   const iStatus = cab.indexOf('Status');

@@ -1,0 +1,403 @@
+// Scanner de documentos (nota fiscal, termo etc.), parecido com o Adobe Scan:
+// câmera mostra a folha encontrada → ajuste dos 4 cantos → página reta e realçada → outra página ou concluir → PDF.
+// Uso: const doc = await escanearDocumento(); // { base64, mime: 'application/pdf', paginas, previa } ou null
+import { icone } from './icones.js';
+import { toast } from './ui.js';
+import { montarPdf } from './pdf.js';
+import { detectarFolha, cantosPadrao, endireitar, realcar, convexo } from './scanner-imagem.js';
+
+const LADO_FOTO = 2400;   // foto usada para recortar
+const LADO_DETECTAR = 360; // cópia pequena para achar a folha
+const LADO_PAGINA = 1800; // página final (≈150 dpi numa A4): lê bem letras pequenas da nota
+const QUALIDADE = 0.72;
+const MODOS = [['documento', 'Documento'], ['cinza', 'Cinza'], ['original', 'Original']];
+
+const ajustar = (trilha, c) => trilha.applyConstraints({ advanced: [c] }).catch(() => {});
+const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+
+function escolherArquivo() {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = 'image/*';
+    inp.onchange = () => resolve(inp.files[0] || null);
+    inp.addEventListener('cancel', () => resolve(null));
+    inp.click();
+  });
+}
+
+/** Imagem (foto/arquivo) → canvas de até LADO_FOTO + cantos encontrados (ou padrão). */
+async function prepararFoto(origem) {
+  const bmp = await createImageBitmap(origem);
+  const k = Math.min(1, LADO_FOTO / Math.max(bmp.width, bmp.height));
+  const c = canvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return { foto: c, cantos: acharCantos(c) || cantosPadrao(c.width, c.height) };
+}
+
+/** Procura a folha numa cópia pequena e devolve os cantos na escala da imagem original (ou null). */
+function acharCantos(fonte, largura = fonte.width, altura = fonte.height) {
+  const k = Math.min(1, LADO_DETECTAR / Math.max(largura, altura));
+  const p = canvas(Math.max(1, Math.round(largura * k)), Math.max(1, Math.round(altura * k)));
+  const ctx = p.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(fonte, 0, 0, p.width, p.height);
+  const q = detectarFolha(ctx.getImageData(0, 0, p.width, p.height));
+  return q && q.map((pt) => ({ x: pt.x / k, y: pt.y / k }));
+}
+
+const paraBlob = (c, tipo = 'image/jpeg', q = QUALIDADE) => new Promise((ok) => c.toBlob(ok, tipo, q));
+const paraBase64 = (blob) => new Promise((ok, falha) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).split(',')[1]);
+  r.onerror = () => falha(r.error);
+  r.readAsDataURL(blob);
+});
+
+export async function escanearDocumento() {
+  const paginas = []; // { jpeg, w, h, mini }
+  let stream = null, trilha = null, cap = {}, captura = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
+    });
+    trilha = stream.getVideoTracks()[0];
+    cap = trilha.getCapabilities?.() || {};
+    captura = 'ImageCapture' in window ? new ImageCapture(trilha) : null;
+    if (cap.focusMode?.includes('continuous')) ajustar(trilha, { focusMode: 'continuous' });
+  } catch { /* sem câmera ao vivo: só pela galeria/câmera do sistema */ }
+
+  const dlg = document.createElement('dialog');
+  dlg.className = 'leitor camera scanner';
+  dlg.innerHTML = `
+    <video playsinline muted autoplay></video>
+    <canvas class="scanner__contorno"></canvas>
+    <div class="leitor__topo">
+      <button type="button" class="leitor__btn" data-fechar aria-label="Fechar">${icone('fechar')}</button>
+      <strong data-titulo></strong>
+      <button type="button" class="leitor__btn" data-luz ${cap.torch ? '' : 'hidden'} aria-label="Flash">${icone('luz')}</button>
+    </div>
+    <p class="camera__dica" data-dica>${stream ? 'Enquadre a folha inteira, de cima' : 'Câmera ao vivo indisponível: use o botão da galeria'}</p>
+    <div class="leitor__base">
+      <button type="button" class="leitor__btn" data-galeria aria-label="Escolher da galeria">${icone('imagem')}</button>
+      <button type="button" class="camera__disparo" data-disparo aria-label="Fotografar página" ${stream ? '' : 'hidden'}></button>
+      <button type="button" class="scanner__pronto" data-concluir hidden aria-label="Concluir documento">
+        <img alt=""><b data-conta></b><span>Concluir</span>
+      </button>
+      <span class="scanner__vago" data-vago></span>
+    </div>`;
+  const $ = (s) => dlg.querySelector(s);
+  const video = $('video');
+  if (stream) video.srcObject = stream;
+  document.body.appendChild(dlg);
+
+  // ── Contorno da folha ao vivo (a cada ~0,4 s) ──
+  const contorno = $('.scanner__contorno');
+  let pausado = false;
+  const ultimo = { cantos: null };
+  function desenharContorno() {
+    const ctx = contorno.getContext('2d');
+    const r = contorno.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    contorno.width = r.width * dpr; contorno.height = r.height * dpr;
+    ctx.clearRect(0, 0, contorno.width, contorno.height);
+    if (!ultimo.cantos || !video.videoWidth) return;
+    // O vídeo usa object-fit: cover → mesma conta para os cantos
+    const k = Math.max(r.width / video.videoWidth, r.height / video.videoHeight);
+    const ox = (r.width - video.videoWidth * k) / 2, oy = (r.height - video.videoHeight * k) / 2;
+    ctx.beginPath();
+    ultimo.cantos.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo']((ox + p.x * k) * dpr, (oy + p.y * k) * dpr));
+    ctx.closePath();
+    ctx.fillStyle = 'rgb(43 179 154 / 22%)';
+    ctx.strokeStyle = '#2bb39a';
+    ctx.lineWidth = 3 * dpr;
+    ctx.fill(); ctx.stroke();
+  }
+  const relogio = stream && setInterval(() => {
+    if (pausado || !video.videoWidth) return;
+    try { ultimo.cantos = acharCantos(video, video.videoWidth, video.videoHeight); } catch { ultimo.cantos = null; }
+    desenharContorno();
+  }, 400);
+
+  const btnLuz = $('[data-luz]');
+  let luz = false;
+  btnLuz.onclick = async () => { luz = !luz; await ajustar(trilha, { torch: luz }); btnLuz.classList.toggle('ativo', luz); };
+
+  function atualizar() {
+    $('[data-titulo]').textContent = `Escanear documento · página ${paginas.length + 1}`;
+    const tem = paginas.length > 0;
+    $('[data-concluir]').hidden = !tem;
+    $('[data-vago]').hidden = tem;
+    if (tem) { $('[data-concluir] img').src = paginas.at(-1).mini; $('[data-conta]').textContent = paginas.length; }
+  }
+
+  return new Promise((resolve) => {
+    let fim = false;
+    function terminar(v) {
+      if (fim) return;
+      fim = true;
+      clearInterval(relogio);
+      stream?.getTracks().forEach((t) => t.stop());
+      dlg.close(); dlg.remove();
+      resolve(v);
+    }
+
+    async function concluir() {
+      if (!paginas.length) return terminar(null);
+      $('[data-dica]').textContent = 'Montando o PDF…';
+      try {
+        const pdf = await montarPdf(paginas);
+        terminar({ base64: await paraBase64(pdf), mime: 'application/pdf', paginas: paginas.length, previa: paginas[0].mini, tamanho: pdf.size });
+      } catch (err) {
+        toast('Não consegui montar o PDF: ' + err.message, 'erro');
+      }
+    }
+
+    // Foto → ajuste dos cantos → página pronta
+    async function usar(origem) {
+      if (!origem) return;
+      pausado = true;
+      try {
+        const { foto, cantos } = await prepararFoto(origem);
+        const r = await editarPagina(foto, cantos, paginas.length + 1);
+        if (r?.pagina) paginas.push(r.pagina);
+        atualizar();
+        if (r?.acao === 'concluir') return concluir();
+      } catch (err) {
+        toast('Não consegui usar essa foto: ' + err.message, 'erro');
+      } finally { pausado = false; }
+    }
+
+    $('[data-disparo]').onclick = async () => {
+      dlg.classList.add('camera--clique');
+      setTimeout(() => dlg.classList.remove('camera--clique'), 180);
+      navigator.vibrate?.(40);
+      let origem = null;
+      try { if (captura) origem = await captura.takePhoto(luz ? {} : { fillLightMode: 'off' }); } catch { /* usa o quadro do vídeo */ }
+      if (!origem) {
+        const c = canvas(video.videoWidth, video.videoHeight);
+        c.getContext('2d').drawImage(video, 0, 0);
+        origem = c;
+      }
+      usar(origem);
+    };
+    $('[data-galeria]').onclick = async () => usar(await escolherArquivo());
+    $('[data-concluir]').onclick = concluir;
+    const sair = () => {
+      if (paginas.length && !confirm(`Descartar as ${paginas.length} página(s) escaneadas?`)) return;
+      terminar(null);
+    };
+    $('[data-fechar]').onclick = sair;
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); sair(); });
+    atualizar();
+    dlg.showModal();
+    if (!stream) $('[data-galeria]').click();
+  });
+}
+
+/**
+ * Tela de uma página: 1) arrastar os cantos  2) ver o resultado (realce, girar).
+ * Resolve com { acao: 'outra'|'concluir', pagina } ou null (refazer/cancelar).
+ */
+function editarPagina(foto, cantosIniciais, numero) {
+  return new Promise((resolve) => {
+    let cantos = cantosIniciais.map((p) => ({ ...p }));
+    let etapa = 'cantos';
+    let modo = 'documento';
+    let giro = 0; // quartos de volta
+    let reta = null; // ImageData endireitada (antes do realce)
+    let resultado = null; // canvas final
+
+    const dlg = document.createElement('dialog');
+    dlg.className = 'editor scanner-editor';
+    dlg.innerHTML = `
+      <div class="editor__topo">
+        <button type="button" class="botao botao--sec" data-refazer>Refazer</button>
+        <strong>Página ${numero}</strong>
+        <button type="button" class="botao" data-avancar>${icone('ok')} Avançar</button>
+      </div>
+      <div class="editor__palco"><canvas></canvas></div>
+      <div class="editor__painel">
+        <div data-painel="cantos">
+          <p class="editor__dica">Arraste as bolinhas até os cantos da folha.</p>
+          <div class="linha-botoes">
+            <button type="button" class="botao botao--sec" data-inteira>Foto inteira</button>
+            <button type="button" class="botao botao--sec" data-detectar>${icone('scanner')} Achar folha</button>
+          </div>
+        </div>
+        <div data-painel="resultado" hidden>
+          <div class="filtros">${MODOS.map(([id, nome]) => `<button type="button" class="chip ${id === modo ? 'chip--ativo' : ''}" data-modo="${id}">${nome}</button>`).join('')}</div>
+          <div class="linha-botoes">
+            <button type="button" class="botao botao--sec" data-girar>${icone('girar')} Girar</button>
+            <button type="button" class="botao botao--sec" data-cantos>${icone('recortar')} Cantos</button>
+          </div>
+          <div class="linha-botoes">
+            <button type="button" class="botao botao--sec" data-outra>${icone('mais')} Outra página</button>
+            <button type="button" class="botao botao--incorporar" data-concluir>${icone('ok')} Concluir</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(dlg);
+    const $ = (s) => dlg.querySelector(s);
+    const tela = $('canvas');
+    const ctx = tela.getContext('2d');
+    const dpr = () => window.devicePixelRatio || 1;
+    let vista = { s: 1, ox: 0, oy: 0 };
+    let arrastando = -1;
+    let dedo = null;
+
+    function encaixar(w, h) {
+      const r = tela.getBoundingClientRect();
+      tela.width = r.width * dpr(); tela.height = r.height * dpr();
+      const m = 24 * dpr();
+      const s = Math.min((tela.width - 2 * m) / w, (tela.height - 2 * m) / h);
+      vista = { s, ox: (tela.width - w * s) / 2, oy: (tela.height - h * s) / 2 };
+    }
+    const naTela = (p) => ({ x: vista.ox + p.x * vista.s, y: vista.oy + p.y * vista.s });
+
+    function desenhar() {
+      if (etapa === 'resultado') {
+        encaixar(resultado.width, resultado.height);
+        ctx.clearRect(0, 0, tela.width, tela.height);
+        ctx.drawImage(resultado, vista.ox, vista.oy, resultado.width * vista.s, resultado.height * vista.s);
+        return;
+      }
+      encaixar(foto.width, foto.height);
+      ctx.clearRect(0, 0, tela.width, tela.height);
+      ctx.drawImage(foto, vista.ox, vista.oy, foto.width * vista.s, foto.height * vista.s);
+      const q = cantos.map(naTela);
+      // Escurece o que fica fora da folha
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(vista.ox, vista.oy, foto.width * vista.s, foto.height * vista.s);
+      q.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p.x, p.y));
+      ctx.closePath();
+      ctx.fillStyle = 'rgb(0 0 0 / 50%)';
+      ctx.fill('evenodd');
+      ctx.restore();
+      const ok = convexo(cantos);
+      ctx.strokeStyle = ok ? '#2bb39a' : '#d9483b';
+      ctx.lineWidth = 3 * dpr();
+      ctx.beginPath(); q.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p.x, p.y)); ctx.closePath(); ctx.stroke();
+      q.forEach((p, i) => {
+        ctx.beginPath(); ctx.arc(p.x, p.y, (i === arrastando ? 16 : 13) * dpr(), 0, Math.PI * 2);
+        ctx.fillStyle = 'rgb(255 255 255 / 85%)'; ctx.fill();
+        ctx.lineWidth = 3 * dpr(); ctx.stroke();
+      });
+      // Lupa: mostra ampliado o canto que está sendo arrastado
+      if (arrastando >= 0 && dedo) {
+        const R = 64 * dpr(), z = 2.2;
+        const p = cantos[arrastando];
+        const cx = dedo.x < tela.width / 2 ? tela.width - R - 12 * dpr() : R + 12 * dpr();
+        const cy = R + 12 * dpr();
+        ctx.save();
+        ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
+        ctx.fillStyle = '#000'; ctx.fillRect(cx - R, cy - R, 2 * R, 2 * R);
+        const s = vista.s * z;
+        ctx.drawImage(foto, cx - p.x * s, cy - p.y * s, foto.width * s, foto.height * s);
+        ctx.strokeStyle = '#2bb39a'; ctx.lineWidth = 2 * dpr();
+        ctx.beginPath(); ctx.moveTo(cx - 14 * dpr(), cy); ctx.lineTo(cx + 14 * dpr(), cy); ctx.moveTo(cx, cy - 14 * dpr()); ctx.lineTo(cx, cy + 14 * dpr()); ctx.stroke();
+        ctx.restore();
+        ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * dpr(); ctx.stroke();
+      }
+    }
+
+    // ── Arrastar os cantos ──
+    const ponto = (e) => { const r = tela.getBoundingClientRect(); return { x: (e.clientX - r.left) * dpr(), y: (e.clientY - r.top) * dpr() }; };
+    tela.addEventListener('pointerdown', (e) => {
+      if (etapa !== 'cantos') return;
+      const p = ponto(e);
+      let melhor = -1, menor = 48 * dpr();
+      cantos.map(naTela).forEach((c, i) => { const d = Math.hypot(c.x - p.x, c.y - p.y); if (d < menor) { menor = d; melhor = i; } });
+      if (melhor < 0) return;
+      arrastando = melhor; dedo = p;
+      tela.setPointerCapture(e.pointerId);
+      desenhar();
+    });
+    tela.addEventListener('pointermove', (e) => {
+      if (arrastando < 0) return;
+      dedo = ponto(e);
+      cantos[arrastando] = {
+        x: Math.min(foto.width, Math.max(0, (dedo.x - vista.ox) / vista.s)),
+        y: Math.min(foto.height, Math.max(0, (dedo.y - vista.oy) / vista.s)),
+      };
+      desenhar();
+    });
+    const soltar = () => { arrastando = -1; dedo = null; desenhar(); };
+    tela.addEventListener('pointerup', soltar);
+    tela.addEventListener('pointercancel', soltar);
+
+    // ── Resultado: endireitar + realçar + girar ──
+    function processar() {
+      const src = foto.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, foto.width, foto.height);
+      reta = endireitar(src, cantos, LADO_PAGINA);
+      aplicarModo();
+    }
+    function aplicarModo() {
+      const img = realcar(reta, modo);
+      const base = canvas(img.width, img.height);
+      base.getContext('2d').putImageData(img, 0, 0);
+      const vira = giro % 2 === 1;
+      resultado = canvas(vira ? base.height : base.width, vira ? base.width : base.height);
+      const c = resultado.getContext('2d');
+      c.translate(resultado.width / 2, resultado.height / 2);
+      c.rotate(giro * Math.PI / 2);
+      c.drawImage(base, -base.width / 2, -base.height / 2);
+    }
+    async function ocupado(fn) {
+      dlg.classList.add('ocupado');
+      await new Promise((r) => setTimeout(r, 30)); // deixa a tela mostrar "processando"
+      try { fn(); } finally { dlg.classList.remove('ocupado'); }
+    }
+    function irPara(e) {
+      etapa = e;
+      $('[data-painel="cantos"]').hidden = e !== 'cantos';
+      $('[data-painel="resultado"]').hidden = e !== 'resultado';
+      $('[data-avancar]').hidden = e !== 'cantos';
+      desenhar();
+    }
+
+    $('[data-avancar]').onclick = async () => {
+      if (!convexo(cantos)) return toast('Os cantos estão cruzados. Arraste para formar a folha.', 'erro');
+      await ocupado(processar);
+      irPara('resultado');
+    };
+    $('[data-inteira]').onclick = () => { cantos = cantosPadrao(foto.width, foto.height, 0); desenhar(); };
+    $('[data-detectar]').onclick = () => {
+      const q = acharCantos(foto);
+      if (!q) return toast('Não achei a folha. Ajuste os cantos com o dedo.', 'aviso');
+      cantos = q; desenhar();
+    };
+    dlg.querySelectorAll('[data-modo]').forEach((b) => (b.onclick = async () => {
+      modo = b.dataset.modo;
+      dlg.querySelectorAll('[data-modo]').forEach((x) => x.classList.toggle('chip--ativo', x === b));
+      await ocupado(aplicarModo); desenhar();
+    }));
+    $('[data-girar]').onclick = async () => { giro = (giro + 1) % 4; await ocupado(aplicarModo); desenhar(); };
+    $('[data-cantos]').onclick = () => irPara('cantos');
+
+    let fim = false;
+    async function terminar(acao) {
+      if (fim) return;
+      fim = true;
+      let pagina = null;
+      if (acao === 'outra' || acao === 'concluir') {
+        const jpeg = await paraBlob(resultado);
+        const k = 240 / resultado.width;
+        const m = canvas(240, Math.round(resultado.height * k));
+        m.getContext('2d').drawImage(resultado, 0, 0, m.width, m.height);
+        pagina = { jpeg, w: resultado.width, h: resultado.height, mini: m.toDataURL('image/jpeg', 0.6) };
+      }
+      dlg.close(); dlg.remove();
+      resolve(pagina ? { acao, pagina } : null);
+    }
+    $('[data-outra]').onclick = () => terminar('outra');
+    $('[data-concluir]').onclick = () => terminar('concluir');
+    $('[data-refazer]').onclick = () => terminar(null);
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); terminar(null); });
+    window.addEventListener('resize', desenhar);
+    dlg.addEventListener('close', () => window.removeEventListener('resize', desenhar));
+    dlg.showModal();
+    requestAnimationFrame(desenhar);
+  });
+}
