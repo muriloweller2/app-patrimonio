@@ -557,7 +557,9 @@ dialog.editor:not([open]) { display: none; }
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 .deslize__acoes { position: absolute; inset: 0 0 0 auto; display: flex; }
-.deslize__acoes a {
+.deslize__acoes--esq { inset: 0 auto 0 0; }
+.deslize__acoes button { font: inherit; border: 0; cursor: pointer; }
+.deslize__acoes a, .deslize__acoes button {
   width: 76px; display: grid; place-content: center; justify-items: center; gap: 4px;
   color: #fff; font-size: 12px; font-weight: 600;
 }
@@ -565,3 +567,26 @@ dialog.editor:not([open]) { display: none; }
 .deslize__alterar { background: var(--cor-alterar); }
 .deslize__transferir { background: var(--cor-transferir); }
 .deslize__baixa { background: var(--cor-desincorporar); }
+.deslize__foto { background: var(--cor-incorporar); }
+.deslize__partilhar { background: var(--cor-primaria); }
+.deslize__hist { background: #5f6b7a; }
+
+/* Janela Enviar (compartilhar) */
+.partilha { display: grid; gap: 10px; }
+.partilha__fotos { display: flex; gap: 8px; overflow-x: auto; }
+.partilha__fotos img { width: 84px; height: 84px; object-fit: cover; border-radius: 10px; flex: none; }
+.partilha__texto {
+  margin: 0; padding: 12px; white-space: pre-wrap; font-family: inherit; font-size: 14px; line-height: 1.45;
+  background: var(--fundo, #f3f5f7); border: 1px solid var(--borda); border-radius: 12px; max-height: 40vh; overflow: auto;
+}
+
+/* Histórico do bem */
+.hist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.hist__item { display: grid; gap: 4px; padding: 10px 12px 10px 14px; border-radius: 12px; border: 1px solid var(--borda); border-left-width: 5px; }
+.hist__item div { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.hist__item small { color: var(--texto-suave); }
+.hist__item span { overflow-wrap: anywhere; }
+.hist--inc { border-left-color: var(--cor-incorporar); }
+.hist--alt { border-left-color: var(--cor-alterar); }
+.hist--transf { border-left-color: var(--cor-transferir); }
+.hist--des { border-left-color: var(--cor-desincorporar); }

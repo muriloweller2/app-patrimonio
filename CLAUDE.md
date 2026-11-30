@@ -188,3 +188,8 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   **lupa = buscar bem pelo nome** (`escolherBem` em componentes.js; também em Transferir). `escolher` agora busca todas as palavras em qualquer ordem.
   Pesquisa: **deslizar a linha para a esquerda (ou segurar ~0,5 s)** mostra Alterar / Transferir / Baixa (`ligarDeslize` em pesquisa.js; só bens ativos).
   Só sintaxe/imports verificados. **Aguardando teste real.**
+- 2026-11-30e (Codigo.gs `2026-11-30d`, SW v32): deslizar na Pesquisa agora tem **dois lados**: esquerda = Alterar/Transferir/Baixa; **direita = Foto rápida /
+  Enviar (compartilhar) / Histórico**. Foto rápida: câmera → editor → `alterarBem` somando às fotos (pendentes continuam). Enviar: janela com texto da ficha
+  + até 4 fotos (cache do celular ou Drive) → `navigator.share` (toque no botão garante o gesto exigido) ou copiar texto. Histórico: ação nova `historico`
+  no Apps Script (`historicoDe`, extraída da Consulta; sem lock) + pendentes da fila; sem internet mostra só os pendentes.
+  Só sintaxe/imports verificados. **Aguardando teste real.**

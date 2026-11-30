@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-30c';
+const VERSAO_SCRIPT = '2026-11-30d';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -89,7 +89,7 @@ function processar(req) {
   if (!token || req.token !== token) return { ok: false, erro: 'Token inválido.' };
 
   // Foto só lê o Drive: não precisa esperar a vez na planilha
-  if (req.action === 'foto') return executarSeguro(req);
+  if (req.action === 'foto' || req.action === 'historico') return executarSeguro(req);
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return { ok: false, erro: 'Planilha ocupada. O app tenta de novo sozinho.', versao: VERSAO_SCRIPT };
@@ -132,6 +132,7 @@ function executar(op) {
     case 'incorporar': return incorporar(op);
     case 'alterar': return alterar(op);
     case 'foto': return lerFoto(op.url);
+    case 'historico': return { itens: historicoDe(planilha(), chaveNum(op.patrimonio)) };
     case 'desincorporar': return desincorporar(op);
     case 'transferir': return transferir(op);
     case 'salvarGrupo': return salvarGrupo(op);
@@ -1086,6 +1087,28 @@ function escreverBloco(sh, linha, titulo, cab, linhas, largura) {
   return linha + 1;
 }
 
+/** Tudo que aconteceu com o bem (nº já em chaveNum), em ordem de data: [[data, hora, movimento, detalhe], ...]. Usado na Consulta e no app. */
+function historicoDe(ss, num) {
+  const mesmo = (v) => chaveNum(v) === num;
+  const hist = [];
+  const cabInc = CABECALHOS[ABAS.INC];
+  linhasDe(ss, ABAS.INC).filter(r => mesmo(r[2])).forEach(r =>
+    hist.push([r[0], r[1], 'Incorporação', r[cabInc.indexOf('Descrição')] + ' – ' + r[cabInc.indexOf('Localização')]]));
+  const contar = (v) => (v ? v.split('·').length : 0); // "FOTO 1 · FOTO 2" = 2
+  linhasDe(ss, ABAS.ALT).filter(r => mesmo(r[2])).forEach(r => hist.push([r[0], r[1], 'Alteração', COLS_LINK[r[4]]
+    ? r[4] + ': ' + contar(r[5]) + ' → ' + contar(r[6]) + ' arquivo(s)'
+    : r[4] + ': ' + (r[5] || '(vazio)') + ' → ' + (r[6] || '(vazio)')]));
+  const iDesDesc = CABECALHOS[ABAS.DES].indexOf('Descrição');
+  const iDesMot = CABECALHOS[ABAS.DES].indexOf('Motivo');
+  linhasDe(ss, ABAS.DES).filter(r => mesmo(r[2])).forEach(r =>
+    hist.push([r[0], r[1], 'Desincorporação', r[iDesDesc] + (r[iDesMot] ? ' · Motivo: ' + r[iDesMot] : '')]));
+  linhasDe(ss, ABAS.TRANSF).filter(r => mesmo(r[2])).forEach(r =>
+    hist.push([r[0], r[1], 'Transferência', r[4] + ' → ' + r[5] + (r[6] ? ' · Motivo: ' + r[6] : '')]));
+  const ordem = (r) => r[0].split('/').reverse().join('') + r[1];
+  hist.sort((a, b) => ordem(a).localeCompare(ordem(b)));
+  return hist;
+}
+
 function preencherConsulta(ss) {
   const sh = ss.getSheetByName(ABAS.CONSULTA);
   if (!sh) return;
@@ -1115,25 +1138,7 @@ function preencherConsulta(ss) {
     }
   }
   const num = bem ? chaveNum(bem[0]) : busca;
-  const mesmo = (v) => chaveNum(v) === num;
-
-  // Histórico de tudo que aconteceu com o bem, em ordem de data
-  const hist = [];
-  const cabInc = CABECALHOS[ABAS.INC];
-  linhasDe(ss, ABAS.INC).filter(r => mesmo(r[2])).forEach(r =>
-    hist.push([r[0], r[1], 'Incorporação', r[cabInc.indexOf('Descrição')] + ' – ' + r[cabInc.indexOf('Localização')]]));
-  const contar = (v) => (v ? v.split('·').length : 0); // "FOTO 1 · FOTO 2" = 2
-  linhasDe(ss, ABAS.ALT).filter(r => mesmo(r[2])).forEach(r => hist.push([r[0], r[1], 'Alteração', COLS_LINK[r[4]]
-    ? r[4] + ': ' + contar(r[5]) + ' → ' + contar(r[6]) + ' arquivo(s)'
-    : r[4] + ': ' + (r[5] || '(vazio)') + ' → ' + (r[6] || '(vazio)')]));
-  const iDesDesc = CABECALHOS[ABAS.DES].indexOf('Descrição');
-  const iDesMot = CABECALHOS[ABAS.DES].indexOf('Motivo');
-  linhasDe(ss, ABAS.DES).filter(r => mesmo(r[2])).forEach(r =>
-    hist.push([r[0], r[1], 'Desincorporação', r[iDesDesc] + (r[iDesMot] ? ' · Motivo: ' + r[iDesMot] : '')]));
-  linhasDe(ss, ABAS.TRANSF).filter(r => mesmo(r[2])).forEach(r =>
-    hist.push([r[0], r[1], 'Transferência', r[4] + ' → ' + r[5] + (r[6] ? ' · Motivo: ' + r[6] : '')]));
-  const ordem = (r) => r[0].split('/').reverse().join('') + r[1];
-  hist.sort((a, b) => ordem(a).localeCompare(ordem(b)));
+  const hist = historicoDe(ss, num);
 
   let linha = 3;
   if (bem) {

@@ -2,7 +2,13 @@
 // Usa a cópia local da planilha (funciona sem internet) e atualiza quando há conexão.
 import { icone } from '../icones.js';
 import { lerDados, chaveNum } from '../dados.js';
-import { recarregarDados } from '../sync.js';
+import { recarregarDados, alterarBem } from '../sync.js';
+import { db } from '../db.js';
+import { chamar } from '../api.js';
+import { configurado } from '../config.js';
+import { tirarFoto } from '../camera-foto.js';
+import { editarFoto } from '../editor-foto.js';
+import { prepararFoto, links, pendentesDoBem, carregarArquivo, dataUrl } from '../foto.js';
 import { escolher, abrirFolha, topo } from '../componentes.js';
 import { esc, normalizar, toast, botoesLimpar } from '../ui.js';
 import { lerCodigo, lidoPorTexto } from '../leitor.js';
@@ -71,7 +77,7 @@ export async function render(el) {
       + (achados.length > MAX ? ` · mostrando ${MAX}` : '');
     $('res').innerHTML = achados.slice(0, MAX).map((b, i) => `
       <li class="${desinc(b) ? '' : 'deslize'}">
-        ${desinc(b) ? '' : acoesDeslize(b)}
+        ${desinc(b) ? '' : acoesDeslize(b, i)}
         <button type="button" class="deslize__frente" data-i="${i}">
         <span>
           <strong>${esc(b.patrimonio)}${b.patrimonioAlt ? ` <small class="alt">alt. ${esc(b.patrimonioAlt)}</small>` : ''} · ${esc(b.descricao)}</strong>
@@ -111,7 +117,16 @@ export async function render(el) {
     desenhar();
   });
 
-  $('res').addEventListener('click', (e) => {
+  $('res').addEventListener('click', async (e) => {
+    const acao = e.target.closest('[data-acao]');
+    if (acao) {
+      deslize.fechar();
+      const b = achados[Number(acao.dataset.n)];
+      if (acao.dataset.acao === 'foto' && await fotoRapida(b)) { d = await lerDados(); desenhar(); }
+      if (acao.dataset.acao === 'compartilhar') compartilhar(b);
+      if (acao.dataset.acao === 'historico') historico(b);
+      return;
+    }
     if (deslize.acabouDeArrastar()) return;
     const b = e.target.closest('button[data-i]');
     if (b) mostrarBem(achados[Number(b.dataset.i)]);
@@ -183,10 +198,16 @@ function mostrarBem(b, lido) {
   dlg.showModal();
 }
 
-// ── Deslizar a linha para o lado (ou segurar o dedo) mostra Alterar / Transferir / Desincorporar ──
-const acoesDeslize = (b) => {
+// ── Deslizar a linha: para a esquerda = Alterar / Transferir / Baixa; para a direita = Foto / Enviar / Histórico.
+// Segurar o dedo ~0,5 s abre o lado de Alterar.
+const acoesDeslize = (b, i) => {
   const n = encodeURIComponent(b.patrimonio);
-  return `<div class="deslize__acoes">
+  return `<div class="deslize__acoes deslize__acoes--esq">
+    <button type="button" data-acao="foto" data-n="${i}" class="deslize__foto">${icone('camera')}<span>Foto</span></button>
+    <button type="button" data-acao="compartilhar" data-n="${i}" class="deslize__partilhar">${icone('compartilhar')}<span>Enviar</span></button>
+    <button type="button" data-acao="historico" data-n="${i}" class="deslize__hist">${icone('historico')}<span>Histórico</span></button>
+  </div>
+  <div class="deslize__acoes deslize__acoes--dir">
     <a href="#/alterar?n=${n}" class="deslize__alterar">${icone('editar')}<span>Alterar</span></a>
     <a href="#/transferir?n=${n}" class="deslize__transferir">${icone('transferir')}<span>Transferir</span></a>
     <a href="#/desincorporar?n=${n}" class="deslize__baixa">${icone('baixa')}<span>Baixa</span></a>
@@ -194,21 +215,30 @@ const acoesDeslize = (b) => {
 };
 
 function ligarDeslize(lista) {
-  let item = null, frente = null, x0 = 0, y0 = 0, base = 0, dx = 0, arrastando = false, largura = 0, segurar = 0, arrastou = 0;
-  const posicao = (li, x) => { li.querySelector('.deslize__frente').style.transform = x ? `translateX(${x}px)` : ''; li.classList.toggle('deslize--aberto', x < 0); };
+  let item = null, frente = null, x0 = 0, y0 = 0, base = 0, dx = 0, arrastando = false, segurar = 0, arrastou = 0, dir = 0, esq = 0;
+  const larguras = (li) => [li.querySelector('.deslize__acoes--dir').offsetWidth, li.querySelector('.deslize__acoes--esq').offsetWidth];
+  const posicao = (li, x) => {
+    li.querySelector('.deslize__frente').style.transform = x ? `translateX(${x}px)` : '';
+    li.classList.toggle('deslize--aberto', !!x);
+    li.dataset.aberto = x < 0 ? 'dir' : x > 0 ? 'esq' : '';
+  };
   const fecharTodos = (exceto) => lista.querySelectorAll('.deslize--aberto').forEach((li) => li !== exceto && posicao(li, 0));
-  const abrir = (li) => { fecharTodos(li); posicao(li, -li.querySelector('.deslize__acoes').offsetWidth); navigator.vibrate?.(15); };
+  const abrir = (li, lado) => {
+    fecharTodos(li);
+    const [d, e] = larguras(li);
+    posicao(li, lado === 'dir' ? -d : e);
+    navigator.vibrate?.(15);
+  };
 
   lista.addEventListener('pointerdown', (e) => {
     item = e.target.closest('.deslize');
     if (!item || e.target.closest('.deslize__acoes')) { item = null; return; }
     frente = item.querySelector('.deslize__frente');
-    largura = item.querySelector('.deslize__acoes').offsetWidth;
+    [dir, esq] = larguras(item);
     x0 = e.clientX; y0 = e.clientY; dx = 0; arrastando = false;
-    base = item.classList.contains('deslize--aberto') ? -largura : 0;
-    // Segurar o dedo parado ~0,5 s também abre as opções
+    base = item.dataset.aberto === 'dir' ? -dir : item.dataset.aberto === 'esq' ? esq : 0;
     clearTimeout(segurar);
-    segurar = setTimeout(() => { if (item && !arrastando) { abrir(item); arrastou = Date.now(); item = null; } }, 500);
+    segurar = setTimeout(() => { if (item && !arrastando) { abrir(item, 'dir'); arrastou = Date.now(); item = null; } }, 500);
   });
   lista.addEventListener('pointermove', (e) => {
     if (!item) return;
@@ -220,7 +250,7 @@ function ligarDeslize(lista) {
       fecharTodos(item);
       frente.style.transition = 'none';
     }
-    dx = Math.min(0, Math.max(-largura - 20, base + mx));
+    dx = Math.min(esq + 20, Math.max(-dir - 20, base + mx));
     frente.style.transform = `translateX(${dx}px)`;
   });
   const soltar = () => {
@@ -228,7 +258,9 @@ function ligarDeslize(lista) {
     if (!item) return;
     if (arrastando) {
       frente.style.transition = '';
-      if (dx < -largura / 3) abrir(item); else posicao(item, 0);
+      if (dx < -dir / 3) abrir(item, 'dir');
+      else if (dx > esq / 3) abrir(item, 'esq');
+      else posicao(item, 0);
       arrastou = Date.now();
     }
     item = null;
@@ -237,6 +269,7 @@ function ligarDeslize(lista) {
   lista.addEventListener('pointercancel', soltar);
   lista.addEventListener('contextmenu', (e) => e.target.closest('.deslize') && e.preventDefault()); // segurar não abre o menu do navegador
   return {
+    fechar: () => fecharTodos(),
     // Toque logo depois de arrastar/segurar não abre a ficha; toque com uma linha aberta só fecha
     acabouDeArrastar() {
       if (Date.now() - arrastou < 400) return true;
@@ -244,4 +277,136 @@ function ligarDeslize(lista) {
       return false;
     },
   };
+}
+
+const CAMPOS_BEM = ['patrimonio', 'patrimonioAlt', 'grupo', 'subgrupo', 'descricao', 'marca', 'modelo', 'serie',
+  'especificacao', 'situacao', 'doacao', 'localizacao', 'foto', 'documentos'];
+
+/** Foto rápida: tira, edita e soma às fotos do bem (vira uma alteração na fila). Devolve true se salvou. */
+async function fotoRapida(b) {
+  try {
+    const arq = await tirarFoto();
+    if (!arq) return false;
+    const editado = await editarFoto(arq);
+    if (!editado) return false;
+    const { base64, mime } = await prepararFoto(editado);
+    const pend = await pendentesDoBem(b); // fotos que ainda esperam envio continuam
+    const bem = Object.fromEntries(CAMPOS_BEM.map((k) => [k, b[k] ?? '']));
+    await alterarBem(b.patrimonio, bem, [...pend.fotos, { base64, mime }], pend.docs);
+    toast(`Foto adicionada ao nº ${b.patrimonio} ✓ · aguardando envio em Pendências`, 'ok');
+    return true;
+  } catch (err) {
+    toast('Não consegui salvar a foto: ' + err.message, 'erro');
+    return false;
+  }
+}
+
+/** Texto da ficha para mandar por WhatsApp, e-mail etc. */
+function textoFicha(b) {
+  return [
+    `*Patrimônio nº ${b.patrimonio}*`,
+    b.patrimonioAlt && `Nº alternativo: ${b.patrimonioAlt}`,
+    `Descrição: ${b.descricao}`,
+    (b.marca || b.modelo) && `Marca/Modelo: ${[b.marca, b.modelo].filter(Boolean).join(' / ')}`,
+    b.serie && `Nº de série: ${b.serie}`,
+    b.especificacao && `Especificação: ${b.especificacao}`,
+    `Grupo: ${[b.grupo, b.subgrupo].filter(Boolean).join(' › ')}`,
+    b.situacao && `Situação: ${b.situacao}`,
+    `Setor: ${b.localizacao || 'Sem setor'}`,
+  ].filter(Boolean).join('\n');
+}
+
+const comLimite = (p, ms) => Promise.race([p, new Promise((_, falha) => setTimeout(() => falha(new Error('demorou')), ms))]);
+
+/**
+ * Compartilhar: prepara o texto e as fotos (até 4; as do Drive vêm da cópia do celular ou da internet)
+ * e mostra uma janela com o botão Compartilhar (o celular exige um toque logo antes de abrir o WhatsApp etc.).
+ */
+async function compartilhar(b) {
+  const texto = textoFicha(b);
+  const dlg = abrirFolha(`${topo(`Enviar nº ${b.patrimonio}`)}
+    <div class="partilha">
+      <div class="partilha__fotos"><p class="sub">Preparando fotos…</p></div>
+      <pre class="partilha__texto">${esc(texto)}</pre>
+      <button type="button" class="botao botao--bloco" data-enviar disabled>${icone('compartilhar')} Compartilhar</button>
+      <button type="button" class="botao botao--sec botao--bloco" data-copiar>Copiar só o texto</button>
+    </div>`);
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+
+  const pend = await pendentesDoBem(b);
+  const fontes = [
+    ...links(b.foto).map((u) => () => comLimite(carregarArquivo(u), 10000)),
+    ...pend.fotos.map((f) => async () => dataUrl(f)),
+  ].slice(0, 4);
+  const arquivos = [];
+  for (const [i, pegar] of fontes.entries()) {
+    try {
+      const blob = await (await fetch(await pegar())).blob();
+      arquivos.push(new File([blob], `patrimonio_${b.patrimonio}_${i + 1}.jpg`, { type: blob.type || 'image/jpeg' }));
+    } catch { /* sem internet: essa foto fica de fora */ }
+  }
+  if (!dlg.isConnected) return;
+  const podeArquivos = arquivos.length > 0 && !!navigator.canShare?.({ files: arquivos });
+  const caixa = dlg.querySelector('.partilha__fotos');
+  caixa.innerHTML = podeArquivos
+    ? arquivos.map((f) => `<img src="${URL.createObjectURL(f)}" alt="">`).join('')
+    : `<p class="sub">${!fontes.length ? 'Bem sem fotos: vai só o texto.'
+      : arquivos.length ? 'Este celular não envia fotos junto: vai só o texto.'
+        : 'As fotos não carregaram (sem internet?): vai só o texto.'}</p>`;
+  const btn = dlg.querySelector('[data-enviar]');
+  btn.disabled = !navigator.share;
+  if (!navigator.share) btn.textContent = 'Este navegador não compartilha: use Copiar';
+  btn.onclick = async () => {
+    const dados = { title: `Patrimônio ${b.patrimonio}`, text: texto };
+    if (podeArquivos) dados.files = arquivos;
+    try { await navigator.share(dados); dlg.close(); } catch (err) {
+      if (err.name !== 'AbortError') toast('Não deu para compartilhar: ' + err.message, 'erro');
+    }
+  };
+  dlg.querySelector('[data-copiar]').onclick = async () => {
+    try { await navigator.clipboard.writeText(texto); toast('Texto copiado ✓', 'ok'); } catch { toast('Não consegui copiar', 'erro'); }
+  };
+}
+
+const NOMES_MOV = { incorporar: 'Incorporação', alterar: 'Alteração', transferir: 'Transferência', desincorporar: 'Desincorporação' };
+const CLASSE_MOV = { 'Incorporação': 'inc', 'Alteração': 'alt', 'Transferência': 'transf', 'Desincorporação': 'des' };
+
+/** Histórico do bem: o que está na planilha (precisa de internet) + o que ainda espera envio neste celular. */
+async function historico(b) {
+  const dlg = abrirFolha(`${topo(`Histórico nº ${b.patrimonio}`)}
+    <p class="sub">${esc(b.descricao)}</p>
+    <ul class="hist"><li class="sub">Carregando…</li></ul>`);
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+
+  const n = chaveNum(b.patrimonio);
+  const pendentes = (await db.todos('fila'))
+    .filter((o) => NOMES_MOV[o.action] && chaveNum(o.bem?.patrimonio || o.patrimonio) === n)
+    .sort((x, y) => y.criado - x.criado)
+    .map((o) => {
+      const dia = o.data ? o.data.split('-').reverse().join('/') : new Date(o.quando).toLocaleDateString('pt-BR');
+      const det = o.action === 'transferir' ? `→ ${o.destino}${o.motivo ? ` · Motivo: ${o.motivo}` : ''}`
+        : o.action === 'desincorporar' ? `Motivo: ${o.motivo || ''}`
+          : o.action === 'incorporar' ? o.bem.localizacao : 'Dados ou fotos do bem';
+      return { dia, hora: '', mov: NOMES_MOV[o.action], det, pendente: true };
+    });
+  let daPlanilha = [], aviso = '';
+  if (!configurado()) aviso = 'Planilha não configurada: mostrando só o que espera envio.';
+  else {
+    try {
+      const r = await comLimite(chamar('historico', { patrimonio: b.patrimonio }), 30000);
+      if (!r.ok) throw new Error(r.erro || 'erro');
+      if (!r.itens) throw new Error('Apps Script antigo: cole o Codigo.gs novo e crie uma Nova versão');
+      daPlanilha = r.itens.slice().reverse().map(([dia, hora, mov, det]) => ({ dia, hora, mov, det })); // mais recente primeiro
+    } catch (err) { aviso = `Não consegui buscar na planilha (${err.message}). Mostrando só o que espera envio.`; }
+  }
+  if (!dlg.isConnected) return;
+  const todos = [...pendentes, ...daPlanilha];
+  dlg.querySelector('.hist').innerHTML = (aviso ? `<li class="aviso-campo">${icone('alerta')}<span>${esc(aviso)}</span></li>` : '')
+    + (todos.map((h) => `
+      <li class="hist__item hist--${CLASSE_MOV[h.mov] || 'alt'}">
+        <div><b>${esc(h.mov)}</b><small>${esc(h.dia)}${h.hora ? ` · ${esc(h.hora)}` : ''}${h.pendente ? ' · aguardando envio' : ''}</small></div>
+        <span>${esc(h.det)}</span>
+      </li>`).join('') || '<li class="sub">Nenhum movimento registrado.</li>');
 }
