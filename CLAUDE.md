@@ -246,3 +246,5 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   Aba Retiradas: **sem "Lançado no Wareline"**, coluna **Prazo** (fórmula `FORMULA_PRAZO`: NO PRAZO (faltam N dias) / VENCE HOJE / ATRASADO N DIAS / SEM PREVISÃO / RETORNOU…)
   com cores (`coresRetiradas`: célula forte verde/amarelo/vermelho/laranja/cinza + linha clara), coluna **Pasta**. `migrarRetiradas2` (flag `MIGRACAO_RET2`) converte a aba e move arquivos antigos.
   `registrar` só põe caixinha se a aba tem LANCADO. Só sintaxe verificada. **Aguardando teste real.**
+- 2026-12-01d (Codigo.gs `2026-12-01c`): Prazo dava ERROR (setFormulaR1C1 com `RC[-1]` não funciona no Sheets) → `formulaPrazo(linha)` em A1; `migrarRetiradas3` (flag `MIGRACAO_RET3`) regrava as linhas existentes.
+  Confirmado: termo puxa Descrição, Marca/Modelo, Nº série e Setor (Localização) do cadastro do bem.

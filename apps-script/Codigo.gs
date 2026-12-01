@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-12-01b';
+const VERSAO_SCRIPT = '2026-12-01c';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -112,6 +112,7 @@ function processar(req) {
     migrarBusca();
     migrarRetiradas();
     migrarRetiradas2();
+    migrarRetiradas3();
     if (req.action === 'arrumar') { arrumarPendente(); return { ok: true, versao: VERSAO_SCRIPT }; }
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
@@ -410,7 +411,7 @@ function retirar(op) {
     const marcaModelo = [texto(b.marca), texto(b.modelo)].filter(String).join(' / ');
     const r = registrar(ABAS.RET, [texto(b.patrimonio), texto(b.descricao), marcaModelo, texto(b.localizacao), empresa, texto(op.motivo),
       previsao, '', 'FORA', '', '', codigo, responsavel, termo, fotos, pasta.getUrl(), op.id || '', m.data]);
-    sh.getRange(r, cab.indexOf('Prazo') + 1).setFormulaR1C1(FORMULA_PRAZO);
+    sh.getRange(r, cab.indexOf('Prazo') + 1).setFormula(formulaPrazo(r));
     sh.getRange(r, cab.indexOf('Previsão de retorno') + 1).setNumberFormat('dd/mm/yyyy');
     sh.getRange(r, cab.indexOf('Data do retorno') + 1).setNumberFormat('dd/mm/yyyy');
   });
@@ -449,10 +450,33 @@ function migrarRetiradas() {
   props.setProperty('MIGRACAO_RET', 'feito');
 }
 
-// Prazo: Previsão = coluna à esquerda (C[-1]), Status = C[1], Data do retorno = C[2]
-const FORMULA_PRAZO = '=IF(RC[1]="RETORNOU",IF(OR(RC[-1]="",RC[2]=""),"RETORNOU",IF(RC[2]>RC[-1],"RETORNOU COM ATRASO","RETORNOU NO PRAZO")),' +
-  'IF(RC[-1]="","SEM PREVISÃO",IF(RC[-1]<TODAY(),"ATRASADO "&(TODAY()-RC[-1])&IF(TODAY()-RC[-1]=1," DIA"," DIAS"),' +
-  'IF(RC[-1]=TODAY(),"VENCE HOJE","NO PRAZO (faltam "&(RC[-1]-TODAY())&IF(RC[-1]-TODAY()=1," dia)"," dias)")))))';
+/** Fórmula do Prazo da linha (endereços normais tipo G5; o Sheets ajusta sozinho quando linhas entram em cima). */
+function formulaPrazo(linha) {
+  const cab = CABECALHOS[ABAS.RET];
+  const P = colLetra(cab.indexOf('Previsão de retorno')) + linha;
+  const S = colLetra(cab.indexOf('Status')) + linha;
+  const R = colLetra(cab.indexOf('Data do retorno')) + linha;
+  return '=IF(' + S + '="RETORNOU",IF(OR(' + P + '="",' + R + '=""),"RETORNOU",IF(' + R + '>' + P + ',"RETORNOU COM ATRASO","RETORNOU NO PRAZO")),' +
+    'IF(' + P + '="","SEM PREVISÃO",IF(' + P + '<TODAY(),"ATRASADO "&(TODAY()-' + P + ')&IF(TODAY()-' + P + '=1," DIA"," DIAS"),' +
+    'IF(' + P + '=TODAY(),"VENCE HOJE","NO PRAZO (faltam "&(' + P + '-TODAY())&IF(' + P + '-TODAY()=1," dia)"," dias)")))))';
+}
+
+/** Uma vez: regrava o Prazo (a versão 2026-12-01b gravava em formato R1C1, que dava ERROR). */
+function migrarRetiradas3() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_RET3') === 'feito') return;
+  const sh = aba(ABAS.RET);
+  const cab = CABECALHOS[ABAS.RET];
+  const ult = sh.getLastRow();
+  if (ult >= 3) {
+    const n = ult - 2;
+    const vals = sh.getRange(3, 1, n, cab.length).getDisplayValues();
+    const iCod = cab.indexOf('Retirada');
+    const formulas = vals.map((r, i) => [texto(r[0]) && texto(r[iCod]) ? formulaPrazo(3 + i) : '']);
+    sh.getRange(3, cab.indexOf('Prazo') + 1, n, 1).setFormulas(formulas);
+  }
+  props.setProperty('MIGRACAO_RET3', 'feito');
+}
 
 /** Cores da aba Retiradas: célula Prazo com cor forte + linha inteira clarinha. */
 function coresRetiradas(sh) {
@@ -506,7 +530,7 @@ function migrarRetiradas2() {
     vals.forEach((r, i) => {
       const cod = texto(r[c('Retirada') - 1]);
       if (!texto(r[0]) || !cod) return;
-      sh.getRange(3 + i, c('Prazo')).setFormulaR1C1(FORMULA_PRAZO);
+      sh.getRange(3 + i, c('Prazo')).setFormula(formulaPrazo(3 + i));
       if (!pastas[cod]) {
         const d = r[c('Data') - 1];
         const serie = d instanceof Date ? (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000 : momento().data;
