@@ -3,7 +3,7 @@
 import { icone } from './icones.js';
 import { formulario } from './componentes.js';
 
-const LADO_MAX = 2048; // trabalha numa cópia menor: rápido no celular e ainda nítido
+const LADO_MAX = 3200; // trabalha numa cópia menor: rápido no celular e ainda nítido
 const CORES = ['#ffffff', '#111111', '#ffd400', '#ff3b30', '#34c759', '#0a84ff'];
 const PROPORCOES = [['livre', 'Livre', 0], ['1:1', 'Quadrada', 1], ['4:3', '4:3', 4 / 3], ['3:4', '3:4', 3 / 4]];
 const MIN_RECORTE = 40; // px da imagem

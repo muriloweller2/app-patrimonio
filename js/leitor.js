@@ -3,6 +3,7 @@
 import { icone } from './icones.js';
 import { esc } from './ui.js';
 import { criarOcr, recorteDaMira } from './ocr.js';
+import { ajustar, fotoCheia, ligarPinca, limitarZoom } from './camera-util.js';
 
 // Plaquetas do hospital (nova prata e antiga verde) têm sempre 6 dígitos, ex.: 001733.
 // Leituras de outro tamanho são pedaços do código mal lidos e são ignoradas.
@@ -12,9 +13,14 @@ const VALIDO = /^\d{6}$/;
 const CONFIRMACOES = 3;
 const JANELA = 6;
 const ZOOM_INICIAL = 2;
-// Partes da imagem analisadas (1 = inteira; menores = recortes do meio, onde fica a mira)
-const REGIOES_VIDEO = [1, 0.6, 0.4];
-const REGIOES_FOTO = [1, 0.55, 0.3];
+// Partes da imagem analisadas: [fração do meio, filtro]. Filtro = cinza + contraste forte,
+// ajuda em plaqueta prata com reflexo ou pouca luz.
+const REALCE = 'grayscale(1) contrast(1.8)';
+const REGIOES_VIDEO = [[1, ''], [0.6, ''], [0.4, ''], [0.6, REALCE], [0.4, REALCE]];
+const REGIOES_FOTO = [[1, ''], [0.55, ''], [0.3, '']];
+const REGIOES_FOTO_REALCE = [[0.55, REALCE], [0.3, REALCE]];
+// Resolução da foto usada na leitura (lado maior): nítida o bastante e ainda rápida
+const LADO_FOTO = 4096;
 // De quanto em quanto tempo tira uma foto em resolução máxima (bem mais nítida que o vídeo)
 const INTERVALO_FOTO = 1200;
 // Plano B: depois de ESPERA_OCR ms sem ler o código de barras, tenta ler o número impresso (OCR).
@@ -39,14 +45,14 @@ async function obterDetector() {
   return detector;
 }
 
-const ajustar = (trilha, c) => trilha.applyConstraints({ advanced: [c] }).catch(() => {});
-
-/** Desenha no canvas um recorte central (fração f) da fonte, em resolução cheia. */
-function recorte(canvas, fonte, w, h, f) {
+/** Desenha no canvas um recorte central (fração f) da fonte, em resolução cheia, com filtro opcional. */
+function recorte(canvas, fonte, w, h, [f, filtro]) {
   const cw = Math.round(w * f), ch = Math.round(h * f);
   if (canvas.width !== cw) canvas.width = cw;
   if (canvas.height !== ch) canvas.height = ch;
-  canvas.getContext('2d', { willReadFrequently: true }).drawImage(fonte, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, cw, ch);
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.filter = filtro || 'none';
+  g.drawImage(fonte, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, cw, ch);
   return canvas;
 }
 
@@ -81,7 +87,7 @@ export async function lerCodigo(titulo = 'Ler código') {
     </div>
     <div class="leitor__base">
       <button type="button" class="leitor__btn leitor__zoom" data-zoom hidden aria-label="Zoom"></button>
-      <p>Aponte para a plaqueta<br><small data-dica>Toque na imagem para focar</small></p>
+      <p>Aponte para a plaqueta<br><small data-dica>Toque para focar · dois dedos para zoom</small></p>
       <button type="button" class="leitor__btn" data-luz hidden aria-label="Lanterna">${icone('luz')}</button>
     </div>`;
   const video = dlg.querySelector('video');
@@ -109,15 +115,19 @@ export async function lerCodigo(titulo = 'Ler código') {
 
     btnZoom.hidden = !(cap.zoom && cap.zoom.max > 1);
     if (!btnZoom.hidden) {
-      niveis = [1, 2, 3].filter((z) => z >= cap.zoom.min && z <= cap.zoom.max);
-      nivel = Math.min(ZOOM_INICIAL, cap.zoom.max);
-      aplicarZoom();
+      niveis = [1, 2, 3, 5].filter((z) => z >= cap.zoom.min && z <= cap.zoom.max);
+      aplicarZoom(Math.min(ZOOM_INICIAL, cap.zoom.max));
     }
     luz = false;
     btnLuz.classList.remove('ativo');
     btnLuz.hidden = !cap.torch;
   }
-  function aplicarZoom() { ajustar(trilha, { zoom: nivel }); btnZoom.textContent = `${nivel}x`; }
+  function aplicarZoom(z) {
+    if (!cap.zoom) return;
+    nivel = limitarZoom(cap, z);
+    ajustar(trilha, { zoom: nivel });
+    btnZoom.textContent = `${nivel}x`;
+  }
 
   try {
     await abrir();
@@ -127,7 +137,9 @@ export async function lerCodigo(titulo = 'Ler código') {
   document.body.appendChild(dlg);
 
   // Toque para focar no ponto tocado (nem todo celular aceita; se não aceitar, nada acontece)
+  const pincando = ligarPinca(dlg, () => nivel, aplicarZoom);
   video.addEventListener('click', async (e) => {
+    if (pincando()) return;
     const r = video.getBoundingClientRect();
     const ponto = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
     if (cap.focusMode?.includes('single-shot')) await ajustar(trilha, { focusMode: 'single-shot', pointsOfInterest: [ponto] });
@@ -135,7 +147,7 @@ export async function lerCodigo(titulo = 'Ler código') {
     if (cap.focusMode?.includes('continuous')) setTimeout(() => ajustar(trilha, { focusMode: 'continuous' }), 1500);
   });
 
-  btnZoom.onclick = () => { nivel = niveis[(niveis.indexOf(nivel) + 1) % niveis.length] || 1; aplicarZoom(); };
+  btnZoom.onclick = () => aplicarZoom(niveis.find((z) => z > nivel + 0.05) ?? niveis[0]);
   btnLuz.onclick = async () => {
     luz = !luz;
     await ajustar(trilha, { torch: luz });
@@ -222,12 +234,20 @@ export async function lerCodigo(titulo = 'Ler código') {
       if (!det || !captura || fotografando || !ativo || performance.now() - ultimaFoto < INTERVALO_FOTO) return;
       fotografando = true;
       try {
-        const blob = await captura.takePhoto(luz ? {} : { fillLightMode: 'off' });
+        const blob = await fotoCheia(captura, { lado: LADO_FOTO });
+        if (!blob) throw new Error('sem foto');
         const img = await createImageBitmap(blob);
         const achados = [];
-        for (const f of REGIOES_FOTO) {
+        for (const r of REGIOES_FOTO) {
           if (!ativo) break;
-          achados.push(...await lerValores(det, recorte(quadroFoto, img, img.width, img.height, f)));
+          achados.push(...await lerValores(det, recorte(quadroFoto, img, img.width, img.height, r)));
+        }
+        // Nada lido: tenta de novo com cinza + contraste (reflexo, pouca luz)
+        if (!achados.length) {
+          for (const r of REGIOES_FOTO_REALCE) {
+            if (!ativo) break;
+            achados.push(...await lerValores(det, recorte(quadroFoto, img, img.width, img.height, r)));
+          }
         }
         img.close?.();
         falhasFoto = 0;
@@ -248,8 +268,8 @@ export async function lerCodigo(titulo = 'Ler código') {
       lerTexto();
       if (det && video.readyState >= 2 && video.videoWidth) {
         try {
-          const f = REGIOES_VIDEO[vez++ % REGIOES_VIDEO.length];
-          const valor = (await lerValores(det, recorte(quadroVideo, video, video.videoWidth, video.videoHeight, f)))[0];
+          const r = REGIOES_VIDEO[vez++ % REGIOES_VIDEO.length];
+          const valor = (await lerValores(det, recorte(quadroVideo, video, video.videoWidth, video.videoHeight, r)))[0];
           if (valor && confirmado(valor)) { aceitar(valor); return; }
         } catch { /* quadro ruim, tenta o próximo */ }
       }

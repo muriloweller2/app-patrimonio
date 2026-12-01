@@ -221,3 +221,9 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
 - 2026-11-30r: script 2026-11-30i. Painel lateral "Buscar bem" (menu Patrimônio): PAINEL_HTML (String.raw) dentro do Codigo.gs; dadosPainel() carrega bens (Bens+Desinc.) e movimentos uma vez, filtro no navegador a cada letra; irPara() seleciona a linha (limpa a busca da aba se a linha estava escondida). MOVIMENTOS = lista compartilhada com historicoDe. A busca com Enter nas abas continua.
 
 - 2026-11-30s: script 2026-11-30j. Painel: caixas TODOS / INCORPORAÇÃO / DESINCORPORAÇÃO / ALTERAÇÃO / TRANSFERÊNCIA. Com tipo marcado, só aparecem bens que têm aquele movimento e o histórico já vem aberto só com esses; escolha guardada em localStorage.
+- 2026-12-01 (SW v42, só app): **qualidade das fotos e do leitor**. `js/camera-util.js` (ajustar, `fotoCheia` = takePhoto na resolução máx. limitada a 4096 px,
+  tenta fillLightMode off/flash → sem ele → sem opções e lembra a que funcionou; `ligarPinca` = zoom com dois dedos no dialog inteiro; `limitarZoom`).
+  Foto do bem: vídeo 4K, botão **"Câmera do celular"** (input capture = app de câmera nativo, HDR/noturno), flash real quando suportado, zoom 1/2/3/5x + pinça.
+  `foto.js` 2560 px JPEG 0.85 (antes 1280/0.72 = causa principal das fotos ruins); editor trabalha em 3200 px.
+  Leitor: pinça, zoom até 5x, foto cheia sem o `fillLightMode:'off'` que muitos celulares recusavam, recortes extras com cinza+contraste (reflexo/pouca luz).
+  Só sintaxe verificada. **Aguardando teste real.**

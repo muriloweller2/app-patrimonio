@@ -414,6 +414,14 @@ input[type=search]::-webkit-search-cancel-button { display: none; }
 .camera__foco.animar { animation: focar .35s ease-out; }
 @keyframes focar { from { transform: scale(1.5); opacity: 0; } }
 .camera video { touch-action: none; }
+.leitor { touch-action: none; } /* pinça vira zoom da câmera, não zoom da página */
+.camera__nativa {
+  position: absolute; left: 50%; transform: translateX(-50%); top: calc(76px + env(safe-area-inset-top));
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 0; border-radius: 999px;
+  background: rgba(0,0,0,.55); color: #fff; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+.camera__nativa svg { width: 18px; height: 18px; }
+.camera__nativa small { font-weight: 400; opacity: .75; }
 
 /* ── Editor da foto ── */
 dialog.editor {

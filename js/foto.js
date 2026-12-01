@@ -5,8 +5,8 @@ import { db } from './db.js';
 import { chamar } from './api.js';
 import { configurado } from './config.js';
 import { chaveNum } from './dados.js';
-const LADO_MAX = 1280;
-const QUALIDADE = 0.72;
+const LADO_MAX = 2560; // foto final nítida (antes 1280 px deixava borrada)
+const QUALIDADE = 0.85;
 
 /** Recebe o arquivo da câmera e devolve { base64, mime, url } (url = prévia na tela). */
 export async function prepararFoto(arquivo) {

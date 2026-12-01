@@ -1,6 +1,6 @@
 // Service worker: deixa o app abrir sem internet.
 // Estratégia: tenta a rede (versão mais nova), e se falhar ou demorar usa o cache.
-const CACHE = 'patrimonio-v41';
+const CACHE = 'patrimonio-v42';
 const VENDOR = 'patrimonio-vendor-1'; // separado: não é apagado a cada versão do app
 const ARQUIVOS = [
   './',
@@ -22,6 +22,7 @@ const ARQUIVOS = [
   'js/foto.js',
   'js/ocr.js',
   'js/camera-foto.js',
+  'js/camera-util.js',
   'js/editor-foto.js',
   'js/calendario.js',
   'js/anexos.js',
