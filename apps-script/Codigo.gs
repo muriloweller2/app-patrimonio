@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-12-01g';
+const VERSAO_SCRIPT = '2026-12-01h';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -115,6 +115,7 @@ function processar(req) {
     migrarRetiradas3();
     migrarRetiradas4();
     migrarRetiradas5();
+    migrarProtecao();
     if (req.action === 'arrumar') { arrumarPendente(); return { ok: true, versao: VERSAO_SCRIPT }; }
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
@@ -537,6 +538,79 @@ function alternarRetornados(sh) {
   caixa.activate();
 }
 
+/** Recria a caixinha "Mostrar retornados" se ela sumiu (apagada sem querer). `forcar` = recria sempre. */
+function garantirCaixaRetornados(sh, forcar) {
+  const cab = CABECALHOS[ABAS.RET];
+  const caixa = sh.getRange(celRetornados());
+  const regra = caixa.getDataValidation();
+  const ok = regra && regra.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX;
+  if (ok && !forcar) return;
+  sh.getRange(2, cab.indexOf('Prazo') + 1).setValue('Mostrar retornados →').setFontWeight('bold')
+    .setHorizontalAlignment('right').setFontColor('#1e5e2e');
+  caixa.clearContent().insertCheckboxes().setValue(false).setBackground('#e6f4ea');
+}
+
+// ── Proteção contra apagar sem querer: cabeçalhos, rótulos e telas geradas pelo script ──
+// "Só aviso": ao mexer, o Sheets pergunta "Tem certeza?" (dá para confirmar). O script não é afetado.
+const PROTECAO = 'App Patrimônio: protegido contra edição sem querer';
+
+/** Células onde se digita/escolhe (ficam livres). */
+function celulasLivres(nome) {
+  if (nome === ABAS.RET) return ['B2', celRetornados()];
+  if (nome === ABAS.BENS || nome === ABAS.DES) return ['B2', 'D2'];
+  if (CELULA_BUSCA[nome]) return [CELULA_BUSCA[nome]];
+  if (nome === ABAS.CONSULTA || nome === ABAS.SETOR) return ['B1'];
+  return [];
+}
+
+function protegerControles(ss) {
+  ss = ss || planilha();
+  const abas = [ABAS.BENS, ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF, ABAS.RET, ABAS.CONSULTA, ABAS.SETOR];
+  abas.forEach(nome => {
+    const sh = ss.getSheetByName(nome);
+    if (!sh) return;
+    sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(p => { if (p.getDescription() === PROTECAO) p.remove(); });
+    sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(p => { if (p.getDescription() === PROTECAO) p.remove(); });
+    const livres = celulasLivres(nome);
+    const geradas = nome === ABAS.CONSULTA || nome === ABAS.SETOR;
+    if (geradas) {
+      // Aba inteira é preenchida pelo script: protege tudo, menos a célula de escolha (B1)
+      const p = sh.protect().setDescription(PROTECAO).setWarningOnly(true);
+      p.setUnprotectedRanges(livres.map(a => sh.getRange(a)));
+      return;
+    }
+    const L = sh.getMaxColumns();
+    const proteger = (r) => r.protect().setDescription(PROTECAO).setWarningOnly(true);
+    proteger(sh.getRange(1, 1, 1, L)); // cabeçalho
+    if (!['Buscar:', 'Ordenar por:'].includes(sh.getRange('A2').getDisplayValue())) return;
+    // Linha 2: protege por trechos, pulando as células livres
+    const livresCol = livres.map(a => sh.getRange(a).getColumn()).sort((a, b) => a - b);
+    let ini = 1;
+    livresCol.concat([L + 1]).forEach(c => {
+      if (c > ini) proteger(sh.getRange(2, ini, 1, c - ini));
+      ini = c + 1;
+    });
+  });
+}
+
+function protegerControlesMenu() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(ABAS.RET);
+  if (sh) garantirCaixaRetornados(sh);
+  protegerControles(ss);
+  SpreadsheetApp.getUi().alert('Pronto: cabeçalhos, rótulos e as abas Consulta/Por Setor estão protegidos. ' +
+    'Se mexer neles, o Sheets pede confirmação. As caixas de busca e a caixinha "Mostrar retornados" continuam livres.');
+}
+
+/** Uma vez: recria a caixinha e liga a proteção. */
+function migrarProtecao() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_PROTECAO') === 'feito') return;
+  garantirCaixaRetornados(aba(ABAS.RET));
+  protegerControles(planilha());
+  props.setProperty('MIGRACAO_PROTECAO', 'feito');
+}
+
 /** Retiradas: quem está FORA em cima (mais recente primeiro); quem RETORNOU embaixo (retorno mais recente primeiro). */
 function ordenarRetiradas(sh) {
   if (!sh || sh.getLastRow() < 4) return;
@@ -567,10 +641,7 @@ function migrarRetiradas4() {
   if (props.getProperty('MIGRACAO_RET4') === 'feito') return;
   const sh = aba(ABAS.RET);
   const cab = CABECALHOS[ABAS.RET];
-  const lin2 = sh.getRange(2, cab.indexOf('Prazo') + 1);
-  lin2.setValue('Mostrar retornados →').setFontWeight('bold').setHorizontalAlignment('right').setFontColor('#1e5e2e');
-  const caixa = sh.getRange(celRetornados());
-  caixa.clearContent().insertCheckboxes().setValue(false).setBackground('#e6f4ea');
+  garantirCaixaRetornados(sh, true);
   coresRetiradas(sh);
   ordenarRetiradas(sh);
   aplicarBusca(sh);
@@ -1432,6 +1503,7 @@ function onOpen() {
     .addItem('Organizar Bens e Desincorporações por setor', 'organizarBensMenu')
     .addItem('Mostrar abas de cadastro', 'mostrarCadastros')
     .addItem('Esconder abas de cadastro', 'esconderCadastrosMenu')
+    .addItem('Proteger cabeçalhos e controles', 'protegerControlesMenu')
     .addItem('Mostrar token do app', 'mostrarToken')
     .addToUi();
 }
@@ -1633,6 +1705,7 @@ function aplicarBusca(sh) {
   const busca = semAcento(sh.getRange(cel).getDisplayValue());
   const ult = sh.getLastRow();
   if (ult >= 3) sh.showRows(3, ult - 2);
+  if (nome === ABAS.RET) garantirCaixaRetornados(sh);
   // Retiradas: os que já retornaram ficam escondidos, a não ser que a caixinha "Mostrar retornados" esteja marcada.
   // Com algo digitado na busca, aparecem todos os que batem (inclusive retornados): busca = histórico do bem.
   const esconderRet = nome === ABAS.RET && !busca && sh.getRange(celRetornados()).getValue() !== true;

@@ -255,3 +255,7 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
 - 2026-12-01g (Codigo.gs `2026-12-01f`): Prazo "erro na análise da fórmula" = planilha em pt-BR exige ";" → `separadorFormula()` testa `=IF(1=1,1,0)` em G2 uma vez (prop `SEPARADOR`),
   `comSeparador` usado no Prazo e nas regras de cor. `migrarRetiradas5` (flag `MIGRACAO_RET5`) regrava Prazo + cores. **Qualquer fórmula nova gravada pelo script deve passar por `comSeparador`.**
 - 2026-12-01h (Codigo.gs `2026-12-01g`): busca na aba Retiradas acha também os retornados (a caixinha só vale sem busca).
+- 2026-12-01i (Codigo.gs `2026-12-01h`): caixinha "Mostrar retornados" sumiu (causa não confirmada; usuário acha que pode ter apagado) →
+  `garantirCaixaRetornados` recria sozinha (chamada em aplicarBusca da aba Retiradas). **Proteção "só aviso"** (`protegerControles`, descrição `PROTECAO`):
+  linha 1 de Bens/Inc/Alt/Des/Transf/Ret + linha 2 menos as células livres (`celulasLivres`: B2/D2, busca, caixinha) + abas Consulta/Por Setor inteiras menos B1.
+  Menu "Proteger cabeçalhos e controles"; `migrarProtecao` (flag `MIGRACAO_PROTECAO`). Script não é afetado pela proteção só-aviso.
