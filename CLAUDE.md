@@ -248,3 +248,6 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   `registrar` só põe caixinha se a aba tem LANCADO. Só sintaxe verificada. **Aguardando teste real.**
 - 2026-12-01d (Codigo.gs `2026-12-01c`): Prazo dava ERROR (setFormulaR1C1 com `RC[-1]` não funciona no Sheets) → `formulaPrazo(linha)` em A1; `migrarRetiradas3` (flag `MIGRACAO_RET3`) regrava as linhas existentes.
   Confirmado: termo puxa Descrição, Marca/Modelo, Nº série e Setor (Localização) do cadastro do bem.
+- 2026-12-01e (Codigo.gs `2026-12-01d`): aba Retiradas — **retornados embaixo** (`ordenarRetiradas` no `arrumar`: FORA em cima por data, RETORNOU embaixo pelo retorno; regrava as fórmulas do Prazo),
+  **verde claro** na linha do retornado (célula Prazo verde médio; FORA no prazo só a célula verde forte), **caixinha "Mostrar retornados"** na linha 2 (coluna Status, `celRetornados`;
+  desmarcada = `aplicarBusca` esconde os RETORNOU; onEdit). `migrarRetiradas4` (flag `MIGRACAO_RET4`).

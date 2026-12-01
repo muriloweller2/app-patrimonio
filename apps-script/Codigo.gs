@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-12-01c';
+const VERSAO_SCRIPT = '2026-12-01d';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -113,6 +113,7 @@ function processar(req) {
     migrarRetiradas();
     migrarRetiradas2();
     migrarRetiradas3();
+    migrarRetiradas4();
     if (req.action === 'arrumar') { arrumarPendente(); return { ok: true, versao: VERSAO_SCRIPT }; }
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
@@ -138,6 +139,7 @@ function arrumarPendente() {
     organizarBens(planilha());
     if (pend === 'des') organizarDesincorporados(planilha());
     atualizarVisoes(planilha());
+    ordenarRetiradas(aba(ABAS.RET));
     [ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF, ABAS.RET].forEach(n => ajustarLarguras(aba(n)));
     MAIS_RECENTE_EM_CIMA.forEach(n => aplicarBusca(aba(n))); // linha nova aparece mesmo fora da busca
   } catch (err) { /* tenta de novo no próximo envio */ return; }
@@ -478,6 +480,51 @@ function migrarRetiradas3() {
   props.setProperty('MIGRACAO_RET3', 'feito');
 }
 
+/** Caixinha "Mostrar retornados" na linha 2 da aba Retiradas (coluna Status; o rótulo fica na coluna Prazo). */
+function celRetornados() {
+  return colLetra(CABECALHOS[ABAS.RET].indexOf('Status')) + '2';
+}
+
+/** Retiradas: quem está FORA em cima (mais recente primeiro); quem RETORNOU embaixo (retorno mais recente primeiro). */
+function ordenarRetiradas(sh) {
+  if (!sh || sh.getLastRow() < 4) return;
+  const cab = CABECALHOS[ABAS.RET];
+  const n = sh.getLastRow() - 2, L = cab.length;
+  const vals = sh.getRange(3, 1, n, L).getDisplayValues();
+  const iSt = cab.indexOf('Status'), iRet = cab.indexOf('Data do retorno'), iCod = cab.indexOf('Retirada');
+  const chaves = vals.map((r, i) => {
+    if (!texto(r[0]) || !texto(r[iCod])) return [3e15 + i]; // linha vazia: fim
+    if (texto(r[iSt]) !== 'RETORNOU') return [i]; // já estão do mais recente para o mais antigo
+    return [1e15 + (99999999 - Number(chaveData(r[iRet]) || 0)) * 1e4 + i];
+  });
+  if (chaves.every((k, i) => i === 0 || k[0] >= chaves[i - 1][0])) return; // já está em ordem
+  sh.insertColumnAfter(sh.getMaxColumns());
+  const apoio = sh.getMaxColumns();
+  sh.getRange(3, apoio, n, 1).setValues(chaves);
+  sh.getRange(3, 1, n, apoio).sort({ column: apoio, ascending: true });
+  sh.deleteColumn(apoio);
+  // A fórmula do Prazo é regravada: cada linha aponta para ela mesma depois de ordenar
+  const v2 = sh.getRange(3, 1, n, L).getDisplayValues();
+  sh.getRange(3, cab.indexOf('Prazo') + 1, n, 1)
+    .setFormulas(v2.map((r, i) => [texto(r[0]) && texto(r[iCod]) ? formulaPrazo(3 + i) : '']));
+}
+
+/** Uma vez: caixinha "Mostrar retornados", cores novas e retornados no fim (escondidos). */
+function migrarRetiradas4() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_RET4') === 'feito') return;
+  const sh = aba(ABAS.RET);
+  const cab = CABECALHOS[ABAS.RET];
+  const lin2 = sh.getRange(2, cab.indexOf('Prazo') + 1);
+  lin2.setValue('Mostrar retornados →').setFontWeight('bold').setHorizontalAlignment('right').setFontColor('#1e5e2e');
+  const caixa = sh.getRange(celRetornados());
+  caixa.clearContent().insertCheckboxes().setValue(false).setBackground('#e6f4ea');
+  coresRetiradas(sh);
+  ordenarRetiradas(sh);
+  aplicarBusca(sh);
+  props.setProperty('MIGRACAO_RET4', 'feito');
+}
+
 /** Cores da aba Retiradas: célula Prazo com cor forte + linha inteira clarinha. */
 function coresRetiradas(sh) {
   const cab = CABECALHOS[ABAS.RET];
@@ -498,12 +545,11 @@ function coresRetiradas(sh) {
     regra(hoje, prazo).setBackground('#f9c400').setFontColor('#000000').setBold(true).build(),
     regra(noPrazo, prazo).setBackground('#2e7d32').setFontColor('#ffffff').setBold(true).build(),
     regra(semPrev, prazo).setBackground('#ef8a00').setFontColor('#ffffff').setBold(true).build(),
-    regra(voltou, prazo).setBackground('#dfe3e8').setFontColor('#555555').build(),
+    regra(voltou, prazo).setBackground('#b7dfc0').setFontColor('#1e5e2e').setBold(true).build(),
     regra(atrasado, todas).setBackground('#fde2e2').build(),
     regra(hoje, todas).setBackground('#fff7d1').build(),
-    regra(noPrazo, todas).setBackground('#e7f4ea').build(),
     regra(semPrev, todas).setBackground('#fff0dc').build(),
-    regra(voltou, todas).setFontColor('#777777').build(),
+    regra(voltou, todas).setBackground('#e6f4ea').build(), // retornou: verde clarinho (no prazo fica só a célula verde forte)
   ]);
   prazo.setHorizontalAlignment('center');
 }
@@ -1444,6 +1490,7 @@ function onEdit(e) {
   if (nome === ABAS.BENS && e.range.getA1Notation() === 'B2') return organizarBens(e.source);
   if (nome === ABAS.DES && e.range.getA1Notation() === 'B2') return organizarDesincorporados(e.source);
   if (CELULA_BUSCA[nome] === e.range.getA1Notation()) return aplicarBusca(e.range.getSheet());
+  if (nome === ABAS.RET && e.range.getA1Notation() === celRetornados()) return aplicarBusca(e.range.getSheet());
   if (e.range.getA1Notation() !== 'B1') return;
   if (nome === ABAS.CONSULTA) preencherConsulta(e.source);
   if (nome === ABAS.SETOR) preencherPorSetor(e.source);
@@ -1534,11 +1581,12 @@ function aplicarBusca(sh) {
   const busca = semAcento(sh.getRange(cel).getDisplayValue());
   const ult = sh.getLastRow();
   if (ult >= 3) sh.showRows(3, ult - 2);
-  if (!busca || ult < 3) {
-    rDica.setValue('← digite o nº ou parte da descrição e tecle Enter').setFontColor('#888888').setFontWeight('normal');
-    return;
-  }
+  // Retiradas: os que já retornaram ficam escondidos, a não ser que a caixinha "Mostrar retornados" esteja marcada
+  const esconderRet = nome === ABAS.RET && sh.getRange(celRetornados()).getValue() !== true;
+  if (!busca) rDica.setValue('← digite o nº ou parte da descrição e tecle Enter').setFontColor('#888888').setFontWeight('normal');
+  if ((!busca && !esconderRet) || ult < 3) return;
   const cab = CABECALHOS[nome], n = ult - 2;
+  const iSt = cab.indexOf('Status');
   const iNum = cab.indexOf('Nº Patrimônio'), iAlt = cab.indexOf('Nº Patrimônio Alt.'), iDesc = cab.indexOf('Descrição');
   const num = chaveNum(busca);
   const vals = sh.getRange(3, 1, n, cab.length).getDisplayValues();
@@ -1547,7 +1595,8 @@ function aplicarBusca(sh) {
   vals.forEach((r, i) => {
     const desc = texto(r[iDesc]);
     if (!desc) { if (texto(r[0])) titulo = i; return; } // título de setor (só a coluna A) ou linha vazia
-    const ok = chaveNum(r[iNum]).includes(num) || (iAlt >= 0 && texto(r[iAlt]) !== '' && chaveNum(r[iAlt]).includes(num))
+    if (esconderRet && texto(r[iSt]) === 'RETORNOU') return;
+    const ok = !busca || chaveNum(r[iNum]).includes(num) || (iAlt >= 0 && texto(r[iAlt]) !== '' && chaveNum(r[iAlt]).includes(num))
       || semAcento(desc).includes(busca);
     if (!ok) return;
     ver[i] = true; achados++;
@@ -1559,7 +1608,7 @@ function aplicarBusca(sh) {
     if (i < n && !ver[i]) { if (ini < 0) ini = i; }
     else if (ini >= 0) { sh.hideRows(3 + ini, i - ini); ini = -1; }
   }
-  rDica.setValue(achados ? achados + ' encontrado(s) · apague a busca para ver tudo' : 'Nada encontrado · apague a busca para ver tudo')
+  if (busca) rDica.setValue(achados ? achados + ' encontrado(s) · apague a busca para ver tudo' : 'Nada encontrado · apague a busca para ver tudo')
     .setFontColor(achados ? '#1f4e5f' : '#c62828').setFontWeight('bold');
 }
 
