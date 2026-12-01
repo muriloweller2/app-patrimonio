@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-12-01f';
+const VERSAO_SCRIPT = '2026-12-01g';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -1633,8 +1633,9 @@ function aplicarBusca(sh) {
   const busca = semAcento(sh.getRange(cel).getDisplayValue());
   const ult = sh.getLastRow();
   if (ult >= 3) sh.showRows(3, ult - 2);
-  // Retiradas: os que já retornaram ficam escondidos, a não ser que a caixinha "Mostrar retornados" esteja marcada
-  const esconderRet = nome === ABAS.RET && sh.getRange(celRetornados()).getValue() !== true;
+  // Retiradas: os que já retornaram ficam escondidos, a não ser que a caixinha "Mostrar retornados" esteja marcada.
+  // Com algo digitado na busca, aparecem todos os que batem (inclusive retornados): busca = histórico do bem.
+  const esconderRet = nome === ABAS.RET && !busca && sh.getRange(celRetornados()).getValue() !== true;
   if (!busca) rDica.setValue('← digite o nº ou parte da descrição e tecle Enter').setFontColor('#888888').setFontWeight('normal');
   if ((!busca && !esconderRet) || ult < 3) return;
   const cab = CABECALHOS[nome], n = ult - 2;

@@ -254,3 +254,4 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
 - 2026-12-01f (Codigo.gs `2026-12-01e`): caixinha "Mostrar retornados" não redesenhava as linhas (só ao rolar) → `alternarRetornados`: aplicarBusca + flush + seleciona o 1º retornado (ou volta ao topo).
 - 2026-12-01g (Codigo.gs `2026-12-01f`): Prazo "erro na análise da fórmula" = planilha em pt-BR exige ";" → `separadorFormula()` testa `=IF(1=1,1,0)` em G2 uma vez (prop `SEPARADOR`),
   `comSeparador` usado no Prazo e nas regras de cor. `migrarRetiradas5` (flag `MIGRACAO_RET5`) regrava Prazo + cores. **Qualquer fórmula nova gravada pelo script deve passar por `comSeparador`.**
+- 2026-12-01h (Codigo.gs `2026-12-01g`): busca na aba Retiradas acha também os retornados (a caixinha só vale sem busca).
