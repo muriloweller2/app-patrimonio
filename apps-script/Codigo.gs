@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-12-01e';
+const VERSAO_SCRIPT = '2026-12-01f';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -114,6 +114,7 @@ function processar(req) {
     migrarRetiradas2();
     migrarRetiradas3();
     migrarRetiradas4();
+    migrarRetiradas5();
     if (req.action === 'arrumar') { arrumarPendente(); return { ok: true, versao: VERSAO_SCRIPT }; }
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
@@ -458,9 +459,41 @@ function formulaPrazo(linha) {
   const P = colLetra(cab.indexOf('Previsão de retorno')) + linha;
   const S = colLetra(cab.indexOf('Status')) + linha;
   const R = colLetra(cab.indexOf('Data do retorno')) + linha;
-  return '=IF(' + S + '="RETORNOU",IF(OR(' + P + '="",' + R + '=""),"RETORNOU",IF(' + R + '>' + P + ',"RETORNOU COM ATRASO","RETORNOU NO PRAZO")),' +
+  return comSeparador('=IF(' + S + '="RETORNOU",IF(OR(' + P + '="",' + R + '=""),"RETORNOU",IF(' + R + '>' + P + ',"RETORNOU COM ATRASO","RETORNOU NO PRAZO")),' +
     'IF(' + P + '="","SEM PREVISÃO",IF(' + P + '<TODAY(),"ATRASADO "&(TODAY()-' + P + ')&IF(TODAY()-' + P + '=1," DIA"," DIAS"),' +
-    'IF(' + P + '=TODAY(),"VENCE HOJE","NO PRAZO (faltam "&(' + P + '-TODAY())&IF(' + P + '-TODAY()=1," dia)"," dias)")))))';
+    'IF(' + P + '=TODAY(),"VENCE HOJE","NO PRAZO (faltam "&(' + P + '-TODAY())&IF(' + P + '-TODAY()=1," dia)"," dias)")))))');
+}
+
+/**
+ * Planilha em português (Brasil) só aceita ";" entre as partes da fórmula; em inglês, ",".
+ * Testa uma vez numa célula vazia e guarda a resposta. (Os textos das fórmulas daqui não têm vírgula.)
+ */
+function separadorFormula() {
+  const props = PropertiesService.getScriptProperties();
+  let sep = props.getProperty('SEPARADOR');
+  if (sep) return sep;
+  const sh = aba(ABAS.RET);
+  const cel = sh.getRange(2, CABECALHOS[ABAS.RET].indexOf('Previsão de retorno') + 1); // vazia na linha do "Buscar:"
+  cel.setFormula('=IF(1=1,1,0)');
+  SpreadsheetApp.flush();
+  sep = cel.getDisplayValue() === '1' ? ',' : ';';
+  cel.clearContent();
+  props.setProperty('SEPARADOR', sep);
+  return sep;
+}
+
+function comSeparador(f) {
+  return separadorFormula() === ',' ? f : f.replace(/,/g, ';');
+}
+
+/** Uma vez: regrava Prazo e cores com o separador certo (antes saía "erro na análise da fórmula"). */
+function migrarRetiradas5() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_RET5') === 'feito') return;
+  props.deleteProperty('MIGRACAO_RET3');
+  migrarRetiradas3();
+  coresRetiradas(aba(ABAS.RET));
+  props.setProperty('MIGRACAO_RET5', 'feito');
 }
 
 /** Uma vez: regrava o Prazo (a versão 2026-12-01b gravava em formato R1C1, que dava ERROR). */
@@ -557,7 +590,7 @@ function coresRetiradas(sh) {
   const noPrazo = '=AND(' + st + '="FORA",' + prev + '<>"",' + prev + '>TODAY())';
   const semPrev = '=AND(' + st + '="FORA",' + prev + '="")';
   const voltou = '=' + st + '="RETORNOU"';
-  const regra = (f, r) => SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(f).setRanges([r]);
+  const regra = (f, r) => SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(comSeparador(f)).setRanges([r]);
   sh.setConditionalFormatRules([
     // Vale a primeira regra que bate: primeiro a célula Prazo (cor forte), depois a linha toda (cor clara)
     regra(atrasado, prazo).setBackground('#c62828').setFontColor('#ffffff').setBold(true).build(),
