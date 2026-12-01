@@ -17,13 +17,13 @@ export const hojeISO = () => iso(new Date());
 /** "2026-11-27" → "27/11/2026" */
 export const dataBR = (s) => (s ? s.split('-').reverse().join('/') : '');
 
-/** Calendário em janela. Resolve com "aaaa-mm-dd" ou null (fechou sem escolher). */
-export function escolherData(atual = hojeISO()) {
+/** Calendário em janela. Resolve com "aaaa-mm-dd" ou null (fechou sem escolher). futuro = só hoje em diante (previsão de retorno). */
+export function escolherData(atual = hojeISO(), { futuro = false, titulo = 'Escolher data' } = {}) {
   return new Promise((resolve) => {
     const hoje = hojeISO();
     let mes = deIso(atual); mes.setDate(1);
     let resultado = null;
-    const dlg = abrirFolha(`${topo('Escolher data')}
+    const dlg = abrirFolha(`${topo(titulo)}
       <div class="cal">
         <div class="cal__nav">
           <button type="button" class="botao botao--sec botao--icone" data-mes="-1" aria-label="Mês anterior"><span class="cal__volta">${icone('seta')}</span></button>
@@ -45,11 +45,12 @@ export function escolherData(atual = hojeISO()) {
         const fora = d.getMonth() !== mes.getMonth();
         if (fora && i >= 35) break; // não mostra uma 6ª linha só com o mês seguinte
         casas.push(`<button type="button" data-d="${s}" class="${[fora && 'fora', s === hoje && 'hoje', s === atual && 'marcado'].filter(Boolean).join(' ')}"
-          ${s > hoje ? 'disabled' : ''}>${d.getDate()}</button>`);
+          ${(futuro ? s < hoje : s > hoje) ? 'disabled' : ''}>${d.getDate()}</button>`);
       }
       dlg.querySelector('[data-dias]').innerHTML = casas.join('');
       // Não deixa avançar para meses futuros
-      dlg.querySelector('[data-mes="1"]').disabled = iso(new Date(mes.getFullYear(), mes.getMonth() + 1, 1)) > hoje;
+      if (futuro) dlg.querySelector('[data-mes="-1"]').disabled = iso(new Date(mes.getFullYear(), mes.getMonth(), 0)) < hoje;
+      else dlg.querySelector('[data-mes="1"]').disabled = iso(new Date(mes.getFullYear(), mes.getMonth() + 1, 1)) > hoje;
     }
 
     dlg.addEventListener('click', (e) => {

@@ -9,6 +9,8 @@ import * as pendencias from './telas/pendencias.js';
 import * as pesquisa from './telas/pesquisa.js';
 import * as desincorporar from './telas/desincorporar.js';
 import * as transferir from './telas/transferir.js';
+import * as retiradas from './telas/retiradas.js';
+import * as retirar from './telas/retirar.js';
 
 const ROTAS = {
   '': inicio,
@@ -18,6 +20,8 @@ const ROTAS = {
   bens: pesquisa, // atalho antigo
   desincorporar,
   transferir,
+  retiradas,
+  retirar,
   cadastros,
   pendencias,
   ajustes,

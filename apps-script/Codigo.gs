@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-11-30j';
+const VERSAO_SCRIPT = '2026-12-01';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -12,12 +12,14 @@ const ABAS = {
   ALT: 'Alterações',
   DES: 'Desincorporações',
   TRANSF: 'Transferências',
+  RET: 'Retiradas',
   CONSULTA: 'Consulta',
   SETOR: 'Por Setor',
   GRUPOS: 'Grupos',
   SUBGRUPOS: 'Subgrupos',
   LOCAIS: 'Localizações',
   SITUACOES: 'Situações',
+  EMPRESAS: 'Empresas',
 };
 
 // Campos do bem, na ordem do Wareline: [chave usada pelo app, cabeçalho na planilha]
@@ -50,6 +52,10 @@ const CABECALHOS = {
   [ABAS.ALT]: ['Nº Patrimônio', 'Descrição', 'Campo', 'Valor anterior', 'Novo valor', LANCADO, 'ID', 'Data'],
   [ABAS.DES]: [...ROTULOS, ...EXTRAS_DES, LANCADO, 'ID', 'Data'],
   [ABAS.TRANSF]: ['Nº Patrimônio', 'Descrição', 'Setor de origem', 'Setor de destino', 'Motivo', LANCADO, 'ID', 'Data'],
+  // Retiradas: 1 linha por bem; os bens da mesma retirada têm o mesmo código e o mesmo termo. Data = dia da retirada.
+  [ABAS.RET]: ['Nº Patrimônio', 'Descrição', 'Marca/Modelo', 'Setor', 'Empresa', 'Motivo', 'Previsão de retorno', 'Status',
+    'Data do retorno', 'Obs. do retorno', 'Retirada', 'Responsável', 'Termo', 'Fotos', LANCADO, 'ID', 'Data'],
+  [ABAS.EMPRESAS]: ['Nome', 'CNPJ', 'Telefone'],
   [ABAS.GRUPOS]: ['Nome'],
   [ABAS.SUBGRUPOS]: ['Grupo', 'Nome'],
   [ABAS.LOCAIS]: ['Nome'],
@@ -103,12 +109,13 @@ function processar(req) {
     migrarDesPorSetor();
     migrarSemHora();
     migrarBusca();
+    migrarRetiradas();
     if (req.action === 'arrumar') { arrumarPendente(); return { ok: true, versao: VERSAO_SCRIPT }; }
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
     // Se mexeu em bens, só ANOTA que precisa arrumar (ordenar Bens, abas Consulta/Por Setor, larguras):
     // assim a resposta volta na hora e o app tira o item de Pendências. O app pede 'arrumar' logo depois.
-    if (ops.some(o => ['incorporar', 'alterar', 'desincorporar', 'transferir'].includes(o.action))) {
+    if (ops.some(o => ['incorporar', 'alterar', 'desincorporar', 'transferir', 'retirar', 'retornar'].includes(o.action))) {
       const props = PropertiesService.getScriptProperties();
       const des = props.getProperty('ARRUMAR') === 'des' || ops.some(o => o.action === 'desincorporar');
       props.setProperty('ARRUMAR', des ? 'des' : 'bens');
@@ -128,8 +135,8 @@ function arrumarPendente() {
     organizarBens(planilha());
     if (pend === 'des') organizarDesincorporados(planilha());
     atualizarVisoes(planilha());
-    [ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF].forEach(n => ajustarLarguras(aba(n)));
-    [ABAS.INC, ABAS.ALT, ABAS.TRANSF].forEach(n => aplicarBusca(aba(n))); // linha nova aparece mesmo fora da busca
+    [ABAS.INC, ABAS.ALT, ABAS.DES, ABAS.TRANSF, ABAS.RET].forEach(n => ajustarLarguras(aba(n)));
+    MAIS_RECENTE_EM_CIMA.forEach(n => aplicarBusca(aba(n))); // linha nova aparece mesmo fora da busca
   } catch (err) { /* tenta de novo no próximo envio */ return; }
   props.deleteProperty('ARRUMAR');
 }
@@ -152,6 +159,10 @@ function executar(op) {
     case 'historico': return { itens: historicoDe(planilha(), chaveNum(op.patrimonio)) };
     case 'desincorporar': return desincorporar(op);
     case 'transferir': return transferir(op);
+    case 'retirar': return retirar(op);
+    case 'retornar': return retornar(op);
+    case 'salvarEmpresa': return salvarAux(ABAS.EMPRESAS, 1, [op.nome, op.cnpj, op.telefone], op.anterior);
+    case 'excluirEmpresa': return excluirAux(ABAS.EMPRESAS, [op.nome]);
     case 'salvarGrupo': return salvarGrupo(op);
     case 'excluirGrupo': return excluirAux(ABAS.GRUPOS, [op.nome]);
     case 'salvarSubgrupo': return salvarAux(ABAS.SUBGRUPOS, 2, [op.grupo, op.nome], op.anterior);
@@ -324,6 +335,125 @@ function transferir(op) {
   return { msg: 'Transferido para ' + destino };
 }
 
+// ───────────────────────── Retiradas (conserto, manutenção, calibração... fora do hospital) ─────────────────────────
+
+/** Linhas da aba Retiradas (com a linha da planilha), já em texto. */
+function linhasRetiradasCruas() {
+  const sh = aba(ABAS.RET);
+  if (sh.getLastRow() < 3) return [];
+  const cab = CABECALHOS[ABAS.RET], c = (rot) => cab.indexOf(rot);
+  return sh.getRange(3, 1, sh.getLastRow() - 2, cab.length).getDisplayValues()
+    .map((r, i) => ({ linha: 3 + i, r: r, num: texto(r[0]), status: texto(r[c('Status')]), codigo: texto(r[c('Retirada')]) }))
+    .filter(x => x.num && x.codigo);
+}
+
+/** Para o app: [{patrimonio, descricao, empresa, motivo, previsao, status, retorno, retirada, termo, data, ...}] */
+function linhasRetiradas() {
+  const sh = aba(ABAS.RET);
+  const cab = CABECALHOS[ABAS.RET], c = (rot) => cab.indexOf(rot);
+  const cruas = linhasRetiradasCruas();
+  if (!cruas.length) return [];
+  // Links do termo, lidos de uma vez (a célula mostra "TERMO" com link)
+  const rich = sh.getRange(3, c('Termo') + 1, sh.getLastRow() - 2, 1).getRichTextValues();
+  return cruas.map(x => {
+    const r = x.r;
+    return {
+      patrimonio: r[0], descricao: r[c('Descrição')], marcaModelo: r[c('Marca/Modelo')], setor: r[c('Setor')],
+      empresa: r[c('Empresa')], motivo: r[c('Motivo')], previsao: r[c('Previsão de retorno')], status: x.status,
+      retorno: r[c('Data do retorno')], obsRetorno: r[c('Obs. do retorno')], retirada: x.codigo,
+      responsavel: r[c('Responsável')], termo: urlsDoRich(rich[x.linha - 3][0], r[c('Termo')]), data: r[c('Data')],
+    };
+  });
+}
+
+/** Bem que está fora do hospital agora: devolve o código da retirada ou ''. */
+function retiradaAberta(patrimonio) {
+  const k = chaveNum(patrimonio);
+  const aberta = linhasRetiradasCruas().find(x => chaveNum(x.num) === k && x.status === 'FORA');
+  return aberta ? aberta.codigo : '';
+}
+
+/**
+ * Retirada: vários bens no mesmo termo. op = { id, quando, data?, codigo, empresa{nome,cnpj,telefone}, motivo,
+ * previsao ('aaaa-mm-dd' ou ''), responsavel{nome,documento}, bens:[{patrimonio,descricao,marca,modelo,localizacao}], fotos?, docs? (termo) }
+ */
+function retirar(op) {
+  const bens = op.bens || [];
+  const empresa = texto(op.empresa && op.empresa.nome);
+  if (!bens.length) throw new Error('Nenhum bem na retirada.');
+  if (!empresa) throw new Error('Informe a empresa.');
+  if (!texto(op.motivo)) throw new Error('Informe o motivo da retirada.');
+  if (jaProcessado(ABAS.RET, op.id)) return { msg: 'Já enviado antes', duplicado: true };
+  bens.forEach(b => {
+    const n = texto(b.patrimonio);
+    if (!acharLinhaBem(n)) {
+      const des = acharDesincorporado(n);
+      throw new Error('Patrimônio ' + n + (des ? ' foi desincorporado em ' + des.data + '.' : ' não encontrado em Bens.'));
+    }
+    const aberta = retiradaAberta(n);
+    if (aberta) throw new Error('Patrimônio ' + n + ' já está fora do hospital (retirada ' + aberta + ').');
+  });
+  const m = momento(op.quando, op.data);
+  const codigo = texto(op.codigo) || ('RET-' + Utilities.formatDate(new Date(), 'GMT', 'yyMMdd-HHmmss'));
+  const pasta = pastaDe('ret');
+  const termo = salvarArquivos(op.docs, codigo, 'doc', pasta, '_TERMO_').join(' ');
+  const fotos = salvarArquivos(op.fotos, codigo, 'foto', pasta, '_FOTO_').join(' ');
+  const previsao = /^\d{4}-\d{2}-\d{2}$/.test(op.previsao || '') ? momento(null, op.previsao).data : '';
+  const resp = op.responsavel || {};
+  const responsavel = [texto(resp.nome), texto(resp.documento)].filter(String).join(' · ');
+  const cab = CABECALHOS[ABAS.RET];
+  const sh = aba(ABAS.RET);
+  bens.slice().reverse().forEach(b => { // invertido: com o mais recente em cima, o 1º bem fica no alto
+    const marcaModelo = [texto(b.marca), texto(b.modelo)].filter(String).join(' / ');
+    const r = registrar(ABAS.RET, [texto(b.patrimonio), texto(b.descricao), marcaModelo, texto(b.localizacao), empresa, texto(op.motivo),
+      previsao, 'FORA', '', '', codigo, responsavel, termo, fotos, false, op.id || '', m.data]);
+    sh.getRange(r, cab.indexOf('Previsão de retorno') + 1).setNumberFormat('dd/mm/yyyy');
+    sh.getRange(r, cab.indexOf('Data do retorno') + 1).setNumberFormat('dd/mm/yyyy');
+  });
+  return { msg: 'Retirada ' + codigo + ' registrada', termo: termo };
+}
+
+/** Retorno de um bem: op = { id, quando, data?, retirada (código), patrimonio, obs } */
+function retornar(op) {
+  const k = chaveNum(op.patrimonio);
+  const codigo = texto(op.retirada);
+  const linhas = linhasRetiradasCruas().filter(x => chaveNum(x.num) === k && (!codigo || x.codigo === codigo));
+  if (!linhas.length) throw new Error('Retirada ' + codigo + ' do patrimônio ' + texto(op.patrimonio) + ' não encontrada.');
+  const aberta = linhas.find(x => x.status === 'FORA');
+  if (!aberta) return { msg: 'Já tinha retornado', duplicado: true };
+  const cab = CABECALHOS[ABAS.RET], col = (rot) => cab.indexOf(rot) + 1;
+  const sh = aba(ABAS.RET);
+  sh.getRange(aberta.linha, col('Status')).setValue('RETORNOU');
+  sh.getRange(aberta.linha, col('Data do retorno')).setValue(momento(op.quando, op.data).data).setNumberFormat('dd/mm/yyyy');
+  sh.getRange(aberta.linha, col('Obs. do retorno')).setValue(fixo(texto(op.obs)));
+  return { msg: 'Retorno registrado' };
+}
+
+/** Uma vez: cria as abas Retiradas (busca, mais recente em cima, cores) e Empresas (oculta). */
+function migrarRetiradas() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_RET') === 'feito') return;
+  const ss = planilha();
+  aba(ABAS.EMPRESAS);
+  const sh = aba(ABAS.RET);
+  prepararBusca(sh);
+  const cab = CABECALHOS[ABAS.RET];
+  const L = (rot) => colLetra(cab.indexOf(rot));
+  const todas = sh.getRange(3, 1, Math.max(sh.getMaxRows() - 2, 1), cab.length);
+  const st = '$' + L('Status') + '3', prev = '$' + L('Previsão de retorno') + '3';
+  const regra = (f) => SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(f).setRanges([todas]);
+  sh.setConditionalFormatRules([
+    // Passou da previsão e ainda está fora: vermelho. Fora no prazo: laranja claro. Retornou: verde claro.
+    regra('=AND(' + st + '="FORA",' + prev + '<>"",' + prev + '<TODAY())').setBackground('#f8d7da').setFontColor('#8a1c1c').build(),
+    regra('=' + st + '="FORA"').setBackground('#fff4e0').build(),
+    regra('=' + st + '="RETORNOU"').setBackground('#e6f4ea').build(),
+  ]);
+  sh.hideColumns(cab.indexOf('ID') + 1);
+  ajustarLarguras(sh);
+  esconderCadastros(ss);
+  props.setProperty('MIGRACAO_RET', 'feito');
+}
+
 function lerDados() {
   const linhas = (nome) => {
     const sh = aba(nome);
@@ -363,6 +493,8 @@ function lerDados() {
     locais: linhas(ABAS.LOCAIS).map(r => r[0]),
     situacoes: linhas(ABAS.SITUACOES).map(r => r[0]),
     desincorporados: des.map(r => ({ data: r[iDesData], patrimonio: r[0], descricao: r[iDesc], motivo: r[cabDes.indexOf('Motivo')] || '' })),
+    empresas: linhas(ABAS.EMPRESAS).map(r => ({ nome: r[0], cnpj: r[1], telefone: r[2] })),
+    retiradas: linhasRetiradas(),
   };
 }
 
@@ -465,7 +597,7 @@ function aba(nome) {
   if (!sh) {
     if (!cab) throw new Error('Aba "' + nome + '" não existe. Rode configurarPlanilha.');
     sh = ss.insertSheet(nome);
-    if ([ABAS.GRUPOS, ABAS.SUBGRUPOS, ABAS.LOCAIS, ABAS.SITUACOES].includes(nome)) sh.hideSheet();
+    if (ABAS_CADASTRO.includes(nome)) sh.hideSheet();
   }
   if (cab && sh.getLastRow() <= 1) {
     const atual = sh.getRange(1, 1, 1, cab.length).getDisplayValues()[0];
@@ -520,7 +652,9 @@ function registrar(nome, linha) {
   if (MAIS_RECENTE_EM_CIMA.includes(nome)) {
     // Mais recente em cima (linha 3, logo abaixo do "Buscar:"); data escolhida no passado entra no lugar dela
     const iData = cab.indexOf('Data'), ult = sh.getLastRow();
-    const chave = chaveData(linha[iData]);
+    // A data chega como número de série do Sheets (momento().data): converte para "aaaammdd" para comparar
+    const v = linha[iData];
+    const chave = typeof v === 'number' ? Utilities.formatDate(new Date(Math.round((v - 25569) * 86400000)), 'GMT', 'yyyyMMdd') : chaveData(v);
     const datas = ult >= 3 ? sh.getRange(3, iData + 1, ult - 2, 1).getDisplayValues().map(x => chaveData(x[0])) : [];
     let k = datas.findIndex(d => d <= chave);
     if (k < 0) k = datas.length;
@@ -538,12 +672,13 @@ function registrar(nome, linha) {
   // Em Alterações, o rótulo do link vem da coluna Campo (Foto ou Documentos)
   const rotuloDe = nome === ABAS.ALT ? () => rotuloColuna(linha[cab.indexOf('Campo')]) : (i, j) => rotuloColuna(cab[j]);
   mascarar(sh.getRange(r, 1, 1, linha.length), rotuloDe);
+  return r;
 }
 
 // ── Fotos e documentos: a célula mostra "FOTO 1 · FOTO 2" (ou "DOCUMENTO") e cada palavra é um link ──
 // No app e no script, o valor é a lista de endereços separados por espaço.
 const EH_FOTO = /^https:\/\/drive\.google\.com\//;
-const COLS_LINK = { 'Foto': 'FOTO', 'Documentos': 'DOCUMENTO', 'Fotos da baixa': 'FOTO', 'Termo': 'TERMO', 'Pasta': 'PASTA' };
+const COLS_LINK = { 'Foto': 'FOTO', 'Documentos': 'DOCUMENTO', 'Fotos da baixa': 'FOTO', 'Termo': 'TERMO', 'Pasta': 'PASTA', 'Fotos': 'FOTO' };
 const rotuloColuna = (c) => COLS_LINK[c] || 'FOTO';
 
 /** Endereços do Drive dentro de um texto (separados por espaço). */
@@ -822,6 +957,7 @@ const PASTAS = {
   foto: ['PASTA_FOTOS_ID', 'Patrimônio - Fotos'],
   doc: ['PASTA_DOCS_ID', 'Patrimônio - Documentos'],
   des: ['PASTA_DES_ID', 'Patrimônio - Desincorporados'],
+  ret: ['PASTA_RET_ID', 'Patrimônio - Retiradas'],
 };
 
 function pastaDe(tipo) {
@@ -1065,6 +1201,7 @@ function configurarPlanilha() {
   migrarDesPorSetor();
   migrarSemHora();
   migrarBusca();
+  migrarRetiradas();
 
   Object.keys(CABECALHOS).forEach(nome => {
     const cab = CABECALHOS[nome];
@@ -1093,8 +1230,8 @@ function configurarPlanilha() {
   });
 
   // Ordem das abas; cadastros ficam ocultos (são mexidos pelo app)
-  const ordem = [ABAS.CONSULTA, ABAS.SETOR, ABAS.BENS, ABAS.INC, ABAS.DES, ABAS.TRANSF, ABAS.ALT];
-  const ocultas = [ABAS.GRUPOS, ABAS.SUBGRUPOS, ABAS.LOCAIS, ABAS.SITUACOES];
+  const ordem = [ABAS.CONSULTA, ABAS.SETOR, ABAS.BENS, ABAS.INC, ABAS.DES, ABAS.TRANSF, ABAS.RET, ABAS.ALT];
+  const ocultas = ABAS_CADASTRO;
   [...ordem, ...ocultas].forEach((nome, i) => {
     const sh = ss.getSheetByName(nome);
     sh.showSheet(); ss.setActiveSheet(sh); ss.moveActiveSheet(i + 1);
@@ -1112,7 +1249,8 @@ function configurarPlanilha() {
 // ───────────────────────── Abas de consulta (preenchidas pelo script) ─────────────────────────
 
 const COR_TITULO = '#1f4e5f';
-const ACAO_COR = { 'Incorporação': '#d9f2e3', 'Alteração': '#fff0c2', 'Desincorporação': '#fbd9d6', 'Transferência': '#dbe8fb' };
+const ACAO_COR = { 'Incorporação': '#d9f2e3', 'Alteração': '#fff0c2', 'Desincorporação': '#fbd9d6', 'Transferência': '#dbe8fb',
+  'Retirada': '#ffe0c2', 'Retorno': '#e3dcf5' };
 
 /** "001733" e "1733" contam como o mesmo número. */
 const chaveNum = (v) => texto(v).replace(/^0+(?=\d)/, '').toLowerCase();
@@ -1173,10 +1311,10 @@ function atualizarVisoesMenu() {
 
 function mostrarCadastros() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  [ABAS.GRUPOS, ABAS.SUBGRUPOS, ABAS.LOCAIS, ABAS.SITUACOES].forEach(n => ss.getSheetByName(n).showSheet());
+  ABAS_CADASTRO.forEach(n => { const sh = ss.getSheetByName(n); if (sh) sh.showSheet(); });
 }
 
-const ABAS_CADASTRO = [ABAS.GRUPOS, ABAS.SUBGRUPOS, ABAS.LOCAIS, ABAS.SITUACOES];
+const ABAS_CADASTRO = [ABAS.GRUPOS, ABAS.SUBGRUPOS, ABAS.LOCAIS, ABAS.SITUACOES, ABAS.EMPRESAS];
 
 function esconderCadastrosMenu() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -1196,9 +1334,9 @@ function esconderCadastros(ss) {
 // ───────────────────────── Busca nas abas (Bens, Desincorporações, Incorporações, Alterações, Transferências) ─────────────────────────
 
 /** Onde se digita a busca em cada aba. Em Bens/Desincorporações a linha 2 também tem o "Ordenar por". */
-const CELULA_BUSCA = { [ABAS.BENS]: 'D2', [ABAS.DES]: 'D2', [ABAS.INC]: 'B2', [ABAS.ALT]: 'B2', [ABAS.TRANSF]: 'B2' };
+const CELULA_BUSCA = { [ABAS.BENS]: 'D2', [ABAS.DES]: 'D2', [ABAS.INC]: 'B2', [ABAS.ALT]: 'B2', [ABAS.TRANSF]: 'B2', [ABAS.RET]: 'B2' };
 /** Abas de registro: o mais recente fica em cima (logo abaixo da busca). */
-const MAIS_RECENTE_EM_CIMA = [ABAS.INC, ABAS.ALT, ABAS.TRANSF];
+const MAIS_RECENTE_EM_CIMA = [ABAS.INC, ABAS.ALT, ABAS.TRANSF, ABAS.RET];
 
 const semAcento = (v) => texto(v).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 /** "30/11/2026" → "20261130" (dá para comparar como texto); outro valor → "". */
@@ -1327,20 +1465,25 @@ const MOVIMENTOS = [
   }],
   [ABAS.DES, 'Desincorporação', (r, c) => r[c('Descrição')] + (r[c('Motivo')] ? ' · Motivo: ' + r[c('Motivo')] : '')],
   [ABAS.TRANSF, 'Transferência', (r, c) => r[c('Setor de origem')] + ' → ' + r[c('Setor de destino')] + (r[c('Motivo')] ? ' · Motivo: ' + r[c('Motivo')] : '')],
+  [ABAS.RET, 'Retirada', (r, c) => r[c('Empresa')] + ' · ' + r[c('Motivo')] + ' · ' + r[c('Retirada')]
+    + (r[c('Previsão de retorno')] ? ' · previsão ' + r[c('Previsão de retorno')] : '')],
+  // 4º item = coluna da data (o retorno usa a "Data do retorno"; linha sem essa data não conta)
+  [ABAS.RET, 'Retorno', (r, c) => r[c('Empresa')] + ' · ' + r[c('Retirada')] + (r[c('Obs. do retorno')] ? ' · ' + r[c('Obs. do retorno')] : ''), 'Data do retorno'],
 ];
 
 function historicoDe(ss, num) {
   const mesmo = (v) => chaveNum(v) === num;
   const hist = [];
-  const de = (nome, mov, detalhe) => {
+  const de = (nome, mov, detalhe, colData) => {
     const cab = CABECALHOS[nome];
     const c = (rot) => cab.indexOf(rot);
+    const iData = c(colData || 'Data');
     const linhas = linhasDe(ss, nome);
     if (MAIS_RECENTE_EM_CIMA.includes(nome)) linhas.reverse(); // mesmo dia: o mais antigo primeiro
-    linhas.filter(r => mesmo(r[c('Nº Patrimônio')]) && texto(r[c('Descrição')]))
-      .forEach(r => hist.push([r[c('Data')], '', mov, detalhe(r, c)])); // a hora não é mais gravada
+    linhas.filter(r => mesmo(r[c('Nº Patrimônio')]) && texto(r[c('Descrição')]) && texto(r[iData]))
+      .forEach(r => hist.push([r[iData], '', mov, detalhe(r, c)])); // a hora não é mais gravada
   };
-  MOVIMENTOS.forEach(([nome, mov, detalhe]) => de(nome, mov, detalhe));
+  MOVIMENTOS.forEach(([nome, mov, detalhe, colData]) => de(nome, mov, detalhe, colData));
   const ordem = (r) => r[0].split('/').reverse().join('');
   hist.sort((a, b) => ordem(a).localeCompare(ordem(b))); // mesmo dia: fica na ordem das abas
   return hist;
@@ -1469,14 +1612,14 @@ function dadosPainel() {
   pegar(ABAS.DES, 'DESINCORPORADO');
 
   const mov = {};
-  MOVIMENTOS.forEach(([nome, nomeMov, detalhe]) => {
+  MOVIMENTOS.forEach(([nome, nomeMov, detalhe, colData]) => {
     const sh = ss.getSheetByName(nome);
     if (!sh || sh.getLastRow() < 2) return;
-    const cab = CABECALHOS[nome], c = (rot) => cab.indexOf(rot);
+    const cab = CABECALHOS[nome], c = (rot) => cab.indexOf(rot), iData = c(colData || 'Data');
     sh.getRange(2, 1, sh.getLastRow() - 1, cab.length).getDisplayValues().forEach((r, i) => {
       const k = chaveNum(r[c('Nº Patrimônio')]);
-      if (!k || !texto(r[c('Descrição')]) || r[0] === 'Buscar:' || r[0] === 'Ordenar por:') return;
-      (mov[k] = mov[k] || []).push({ dt: texto(r[c('Data')]), o: chaveData(r[c('Data')]), m: nomeMov, x: detalhe(r, c), aba: nome, l: i + 2 });
+      if (!k || !texto(r[c('Descrição')]) || !texto(r[iData]) || r[0] === 'Buscar:' || r[0] === 'Ordenar por:') return;
+      (mov[k] = mov[k] || []).push({ dt: texto(r[iData]), o: chaveData(r[iData]), m: nomeMov, x: detalhe(r, c), aba: nome, l: i + 2 });
     });
   });
   // Mais recente primeiro (no mesmo dia vale a ordem da aba, que já tem o mais novo em cima)
@@ -1535,6 +1678,8 @@ const PAINEL_HTML = String.raw`<!DOCTYPE html>
       <label><input type="checkbox" data-tipo="Desincorporação" checked> DESINCORPORAÇÃO</label>
       <label><input type="checkbox" data-tipo="Alteração" checked> ALTERAÇÃO</label>
       <label><input type="checkbox" data-tipo="Transferência" checked> TRANSFERÊNCIA</label>
+      <label><input type="checkbox" data-tipo="Retirada" checked> RETIRADA</label>
+      <label><input type="checkbox" data-tipo="Retorno" checked> RETORNO</label>
     </div>
     <div class="info"><span id="cont">Carregando…</span><a id="atu">Atualizar</a></div>
   </div>

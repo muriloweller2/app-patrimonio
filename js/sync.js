@@ -5,7 +5,7 @@ import { configurado, redeLiberada } from './config.js';
 import { lerDados, gravarDados, aplicarLocal, chaveNum } from './dados.js';
 
 const SCRIPT_ANTIGO = 'O Apps Script publicado é uma versão ANTIGA. Cole o Codigo.gs novo e crie uma Nova versão da implantação.';
-const ACOES_DE_BEM = ['incorporar', 'alterar', 'desincorporar', 'transferir'];
+const ACOES_DE_BEM = ['incorporar', 'alterar', 'desincorporar', 'transferir', 'retirar', 'retornar'];
 let enviando = false;
 let ultimoErro = null;
 let aguardandoWifi = false;
@@ -21,8 +21,8 @@ export async function registrar(action, dados) {
   if (ACOES_DE_BEM.includes(action)) {
     await db.gravar('historico', {
       id: op.id, action, quando: op.quando,
-      patrimonio: op.bem?.patrimonio || op.patrimonio || '',
-      descricao: op.bem?.descricao || op.descricao || '',
+      patrimonio: op.bem?.patrimonio || op.patrimonio || (op.bens || []).map((b) => b.patrimonio).join(', '),
+      descricao: op.bem?.descricao || op.descricao || (op.bens ? `${op.codigo} · ${op.empresa?.nome || ''}` : ''),
     });
   }
   await gravarDados(aplicarLocal(await lerDados(), op));

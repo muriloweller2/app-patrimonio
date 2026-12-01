@@ -9,18 +9,22 @@ export const titulo = 'Envios pendentes';
 
 const NOMES = {
   incorporar: 'Incorporação', alterar: 'Alteração', desincorporar: 'Desincorporação', transferir: 'Transferência',
+  retirar: 'Retirada', retornar: 'Retorno', salvarEmpresa: 'Empresa', excluirEmpresa: 'Excluir empresa',
   salvarGrupo: 'Grupo', excluirGrupo: 'Excluir grupo', salvarSubgrupo: 'Subgrupo', excluirSubgrupo: 'Excluir subgrupo',
   salvarLocal: 'Localização', excluirLocal: 'Excluir localização', salvarSituacao: 'Situação', excluirSituacao: 'Excluir situação',
 };
 
 const resumo = (op) => {
+  if (op.bens) return `${op.codigo} · ${op.bens.length} bem(ns) → ${op.empresa?.nome || ''}: ${op.bens.map((b) => b.patrimonio).join(', ')}`;
   if (op.bem) return `Nº ${op.bem.patrimonio} · ${op.bem.descricao || ''}`;
   if (op.destino) return `Nº ${op.patrimonio} · ${op.descricao || ''} → ${op.destino}`;
   if (op.patrimonio) return `Nº ${op.patrimonio} · ${op.descricao || ''}`;
   return [op.grupo, op.nome].filter(Boolean).join(' › ');
 };
 
-const numDe = (op) => chaveNum(op.bem?.patrimonio || op.patrimonio || '');
+/** Nº(s) do bem do item (a retirada tem vários). Itens que dividem um nº dependem da ordem. */
+const numsDe = (op) => (op.bens ? op.bens.map((b) => chaveNum(b.patrimonio)) : [chaveNum(op.bem?.patrimonio || op.patrimonio || '')]).filter(Boolean);
+const mesmoBem = (a, b) => a !== b && numsDe(a).some((n) => numsDe(b).includes(n));
 const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const diaDe = (iso) => { const d = new Date(iso); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
 
@@ -119,8 +123,7 @@ export async function render(el) {
   }
   /** Marca/desmarca um item. Itens do mesmo bem dependem da ordem: marcar puxa os anteriores, desmarcar solta os posteriores. */
   function marcar(op, sim, avisar = true) {
-    const n = numDe(op);
-    const ligados = n ? fila.filter((o) => numDe(o) === n && (sim ? o.criado < op.criado : o.criado > op.criado)) : [];
+    const ligados = fila.filter((o) => mesmoBem(o, op) && (sim ? o.criado < op.criado : o.criado > op.criado));
     const mudou = ligados.filter((o) => desmarcados.has(o.id) === sim);
     [op, ...ligados].forEach((o) => (sim ? desmarcados.delete(o.id) : desmarcados.add(o.id)));
     if (avisar && mudou.length) toast(`${sim ? 'Marcado(s) também' : 'Desmarcado(s) também'} ${mudou.length} item(ns) do mesmo nº ${sim ? 'feito(s) antes' : 'feito(s) depois'}`, 'aviso');
@@ -150,9 +153,8 @@ export async function render(el) {
     const op = fila.find((o) => o.id === b.dataset.descartar);
     if (!op) return;
     // O que veio DEPOIS com o mesmo bem depende deste item (ex.: cancelar a incorporação → a alteração/baixa dele não tem mais bem)
-    const n = numDe(op);
-    const depois = n && ['incorporar', 'alterar'].includes(op.action)
-      ? fila.filter((o) => o.criado > op.criado && numDe(o) === n) : [];
+    const depois = ['incorporar', 'alterar', 'retirar'].includes(op.action)
+      ? fila.filter((o) => o.criado > op.criado && mesmoBem(o, op)) : [];
     const nome = `${NOMES[op.action] || op.action} – ${resumo(op)}`;
     const msg = depois.length
       ? `Cancelar "${nome}"?\n\nDepois dele há mais ${depois.length} item(ns) do mesmo bem (${depois.map((o) => NOMES[o.action] || o.action).join(', ')}), que também serão cancelados.\n\nNada disso vai para a planilha.`

@@ -644,3 +644,46 @@ dialog.editor:not([open]) { display: none; }
 .fila-dia h3 .marca { gap: 0; }
 .botao--cancelar { color: var(--cor-desincorporar); }
 .botao--cancelar .ico { width: 18px; height: 18px; }
+
+/* ── Retiradas ── */
+:root { --cor-retirada: #d9822b; }
+.botao--retirada { background: var(--cor-retirada); }
+.botao--retirada:active { background: color-mix(in srgb, var(--cor-retirada) 80%, #000); }
+.botao--peq { min-height: 38px; padding: 6px 12px; font-size: 14px; }
+.voltar { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 4px; color: var(--texto-suave); text-decoration: none; font-size: 14px; }
+.voltar .ico { width: 18px; height: 18px; }
+.aviso--erro { background: color-mix(in srgb, var(--cor-desincorporar) 12%, var(--superficie)); border-color: color-mix(in srgb, var(--cor-desincorporar) 45%, transparent); color: var(--texto); text-decoration: none; }
+.aviso--erro .ico { color: var(--cor-desincorporar); }
+.segmentos--2 { grid-template-columns: 1fr 1fr; margin-top: 14px; }
+.opcoes-chip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.opcoes-chip .chip { display: inline-flex; align-items: center; gap: 4px; }
+.selo--ret { background: color-mix(in srgb, var(--cor-retirada) 20%, var(--superficie)); color: var(--cor-retirada); }
+.ret { display: grid; gap: 8px; margin-top: 12px; border-left: 4px solid var(--cor-retirada); }
+.ret--atraso { border-left-color: var(--cor-desincorporar); }
+.ret__topo { display: flex; justify-content: space-between; gap: 8px; align-items: start; }
+.ret__topo > div { display: grid; gap: 2px; min-width: 0; }
+.ret__topo small, .ret__datas { color: var(--texto-suave); font-size: 13px; margin: 0; }
+.ret__datas .selo { margin-left: 4px; }
+.ret__bens { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ret__bens li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: var(--raio-p); background: var(--superficie-2); }
+.ret__bens li > div { min-width: 0; overflow-wrap: anywhere; }
+.ret__bens small { display: block; color: var(--texto-suave); font-size: 12px; }
+.ret__bens .botao, .ret__bens .selo { flex: none; }
+.ret__acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.hist--ret { border-left-color: var(--cor-retirada); }
+.hist--retorno { border-left-color: var(--cor-destaque); }
+.assinatura-previa, .termo-cab { margin-bottom: 8px; padding: 8px; border: 1px dashed var(--borda, #ccc); border-radius: var(--raio-p); background: #fff; }
+.assinatura-previa img { display: block; max-height: 90px; max-width: 100%; margin: 0 auto; }
+.termo-cab img { display: block; width: 100%; }
+/* Janela de assinatura: tela cheia, fundo branco */
+.assinar { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 12px 16px max(16px, env(safe-area-inset-bottom)); border: 0;
+  background: var(--superficie); color: var(--texto); display: none; flex-direction: column; gap: 10px; }
+.assinar[open] { display: flex; }
+.assinar__topo { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.assinar__area { position: relative; flex: 1; min-height: 180px; border-radius: var(--raio-p); background: #fff; border: 1px solid #ccc; overflow: hidden; }
+.assinar__area canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.assinar__linha { position: absolute; left: 8%; right: 8%; bottom: 28%; border-bottom: 2px solid #999; pointer-events: none; }
+.assinar__nome { position: absolute; left: 0; right: 0; bottom: calc(28% - 26px); text-align: center; color: #777; pointer-events: none; }
+.assinar__dica { margin: 0; text-align: center; }
+.duas-colunas + .aviso { margin-top: 12px; }
+.botao[hidden], .assinatura-previa[hidden], .termo-cab[hidden] { display: none; }

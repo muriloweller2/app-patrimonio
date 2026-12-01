@@ -124,4 +124,42 @@ function listaSimples({ lista, sufixo, nome, novoNome, rotulo }) {
   return { novo, editar, escolher: escolherItem };
 }
 
+// ── Empresas (retiradas para conserto, manutenção...): nome + CNPJ e telefone opcionais ──
+const camposEmpresa = (e = {}) => [
+  { nome: 'nome', rotulo: 'Nome da empresa', valor: e.nome },
+  { nome: 'cnpj', rotulo: 'CNPJ (opcional)', valor: e.cnpj, opcional: true, modo: 'numeric' },
+  { nome: 'telefone', rotulo: 'Telefone (opcional)', valor: e.telefone, opcional: true, modo: 'tel' },
+];
+
+export const empresas = {
+  async novo(texto = '') {
+    const v = await formulario({ titulo: 'Nova empresa', campos: camposEmpresa({ nome: texto }) });
+    if (!v) return null;
+    const d = await lerDados();
+    if (d.empresas.some((x) => mesmo(x.nome, v.nome))) return toast('Essa empresa já existe', 'erro'), null;
+    await gravar('salvarEmpresa', v, 'Empresa cadastrada');
+    return v;
+  },
+  async editar(e) {
+    const d = await lerDados();
+    const v = await formulario({ titulo: 'Editar empresa', excluir: true, campos: camposEmpresa(e) });
+    if (!v) return false;
+    if (v.excluir) {
+      if (!confirm(`Excluir a empresa "${e.nome}"?`)) return false;
+      await gravar('excluirEmpresa', { nome: e.nome }, 'Excluída');
+      return true;
+    }
+    if (!mesmo(v.nome, e.nome) && d.empresas.some((x) => mesmo(x.nome, v.nome))) return toast('Essa empresa já existe', 'erro'), false;
+    await gravar('salvarEmpresa', { ...v, anterior: [e.nome] }, 'Empresa salva');
+    return true;
+  },
+  async escolher() {
+    const d = await lerDados();
+    return escolher({
+      titulo: 'Empresa', itens: d.empresas.map((e) => ({ ...e, rotulo: e.nome, detalhe: [e.cnpj && `CNPJ ${e.cnpj}`, e.telefone].filter(Boolean).join(' · ') })),
+      criar: (t) => empresas.novo(t), nomeNovo: 'nova empresa',
+    });
+  },
+};
+
 export const locais = listaSimples({ lista: 'locais', sufixo: 'Local', nome: 'localização', novoNome: 'Nova localização', rotulo: 'Localização' });

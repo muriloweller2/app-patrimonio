@@ -1,7 +1,8 @@
 // Pesquisa de bens: texto livre, filtros (setor, grupo, subgrupo, situação, status) e leitura da plaqueta pela câmera.
 // Usa a cópia local da planilha (funciona sem internet) e atualiza quando há conexão.
 import { icone } from '../icones.js';
-import { lerDados, chaveNum } from '../dados.js';
+import { lerDados, chaveNum, foraDoHospital, diasAtraso } from '../dados.js';
+import { registrarRetorno } from './retiradas.js';
 import { recarregarDados, alterarBem } from '../sync.js';
 import { db } from '../db.js';
 import { chamar } from '../api.js';
@@ -83,6 +84,7 @@ export async function render(el) {
           <strong>${esc(b.patrimonio)}${b.patrimonioAlt ? ` <small class="alt">alt. ${esc(b.patrimonioAlt)}</small>` : ''} · ${esc(b.descricao)}</strong>
           <small>${esc(b.localizacao || 'Sem setor')} · ${esc([b.grupo, b.subgrupo].filter(Boolean).join(' › '))}</small>
           ${desinc(b) ? '<em class="selo selo--erro">Desincorporado</em>' : pendente(b) ? '<em class="selo selo--aviso">Aguardando envio</em>' : ''}
+          ${!desinc(b) && foraDoHospital(d, b.patrimonio) ? '<em class="selo selo--ret">Fora do hospital</em>' : ''}
         </span>${icone('seta')}
       </button></li>`).join('')
       || `<li class="lista__vazio">${d.bens.length ? (temFiltro ? 'Nenhum bem com esses filtros.' : 'Nenhum bem.') : 'Nenhum bem cadastrado ainda.'}</li>`;
@@ -163,7 +165,8 @@ export async function render(el) {
 }
 
 /** Ficha completa do bem, em janela. `lido` = nº lido pela câmera (destaca se foi o alternativo). */
-function mostrarBem(b, lido) {
+async function mostrarBem(b, lido) {
+  const dadosAtuais = await lerDados();
   const pelaAlt = lido && chaveNum(b.patrimonioAlt) === lido && chaveNum(b.patrimonio) !== lido;
   const linhas = [
     ['Nº de Patrimônio', b.patrimonio], ['Nº alternativo', b.patrimonioAlt],
@@ -173,11 +176,14 @@ function mostrarBem(b, lido) {
     ['Cadastrado em', b.cadastradoEm], desinc(b) ? ['Desincorporado em', b.desincorporadoEm || b.atualizadoEm] : ['Atualizado em', b.atualizadoEm],
     ['Motivo da baixa', b.motivo],
   ].filter(([, v]) => v);
+  const ret = foraDoHospital(dadosAtuais, b.patrimonio);
+  if (ret) linhas.push(['Fora do hospital', `${ret.empresa} · ${ret.motivo} · saiu ${ret.data}${ret.previsao ? ` · previsão ${ret.previsao}` : ''} (${ret.retirada})`]);
   const n = encodeURIComponent(b.patrimonio);
   const dlg = abrirFolha(`${topo(`Nº ${b.patrimonio}`)}
     <div class="ficha">
       <div class="ficha__fotos" hidden></div>
       ${desinc(b) ? '<p class="selo selo--erro">Desincorporado</p>' : pendente(b) ? '<p class="selo selo--aviso">Aguardando envio para a planilha</p>' : '<p class="selo selo--ok">Ativo</p>'}
+      ${ret ? `<p class="selo ${diasAtraso(ret) ? 'selo--erro' : 'selo--ret'}">Fora do hospital${diasAtraso(ret) ? ` · atrasado ${diasAtraso(ret)} dia(s)` : ''}</p>` : ''}
       ${pelaAlt ? `<p class="aviso-campo">${icone('alerta')}<span>Você leu a plaqueta antiga (nº alternativo ${esc(b.patrimonioAlt)}).</span></p>` : ''}
       <dl>${linhas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
       <ul class="docs" hidden></ul>
@@ -188,7 +194,10 @@ function mostrarBem(b, lido) {
       <div class="duas-colunas ficha__acoes">
         <a class="botao botao--sec" href="#/transferir?n=${n}" data-ir>${icone('transferir')} Transferir</a>
         <a class="botao botao--perigo" href="#/desincorporar?n=${n}" data-ir>${icone('baixa')} Desincorporar</a>
-      </div>`}`);
+      </div>
+      ${ret ? `<button type="button" class="botao botao--sec botao--bloco" data-retorno>${icone('ok')} Registrar retorno</button>`
+    : `<a class="botao botao--sec botao--bloco" href="#/retirar?n=${n}" data-ir>${icone('retirada')} Retirada (conserto, manutenção…)</a>`}`}`);
+  dlg.querySelector('[data-retorno]')?.addEventListener('click', async () => { if (await registrarRetorno([ret])) dlg.close(); });
   dlg.querySelectorAll('[data-ir]').forEach((a) => a.addEventListener('click', () => dlg.close()));
   // Fotos no alto (deslizar; tocar amplia) e documentos no fim (desincorporado: junta as fotos e o termo da baixa)
   const juntar = (...v) => v.filter(Boolean).join(' ');
@@ -369,8 +378,8 @@ async function compartilhar(b) {
   };
 }
 
-const NOMES_MOV = { incorporar: 'Incorporação', alterar: 'Alteração', transferir: 'Transferência', desincorporar: 'Desincorporação' };
-const CLASSE_MOV = { 'Incorporação': 'inc', 'Alteração': 'alt', 'Transferência': 'transf', 'Desincorporação': 'des' };
+const NOMES_MOV = { incorporar: 'Incorporação', alterar: 'Alteração', transferir: 'Transferência', desincorporar: 'Desincorporação', retirar: 'Retirada', retornar: 'Retorno' };
+const CLASSE_MOV = { 'Incorporação': 'inc', 'Alteração': 'alt', 'Transferência': 'transf', 'Desincorporação': 'des', 'Retirada': 'ret', 'Retorno': 'retorno' };
 
 /** Histórico do bem: o que está na planilha (precisa de internet) + o que ainda espera envio neste celular. */
 async function historico(b) {
@@ -382,11 +391,13 @@ async function historico(b) {
 
   const n = chaveNum(b.patrimonio);
   const pendentes = (await db.todos('fila'))
-    .filter((o) => NOMES_MOV[o.action] && chaveNum(o.bem?.patrimonio || o.patrimonio) === n)
+    .filter((o) => NOMES_MOV[o.action] && (chaveNum(o.bem?.patrimonio || o.patrimonio) === n || (o.bens || []).some((x) => chaveNum(x.patrimonio) === n)))
     .sort((x, y) => y.criado - x.criado)
     .map((o) => {
       const dia = o.data ? o.data.split('-').reverse().join('/') : new Date(o.quando).toLocaleDateString('pt-BR');
-      const det = o.action === 'transferir' ? `→ ${o.destino}${o.motivo ? ` · Motivo: ${o.motivo}` : ''}`
+      const det = o.action === 'retirar' ? `${o.empresa?.nome || ''} · ${o.motivo} · ${o.codigo}`
+        : o.action === 'retornar' ? `${o.retirada}${o.obs ? ` · ${o.obs}` : ''}`
+        : o.action === 'transferir' ? `→ ${o.destino}${o.motivo ? ` · Motivo: ${o.motivo}` : ''}`
         : o.action === 'desincorporar' ? `Motivo: ${o.motivo || ''}`
           : o.action === 'incorporar' ? o.bem.localizacao : 'Dados ou fotos do bem';
       return { dia, hora: '', mov: NOMES_MOV[o.action], det, pendente: true };

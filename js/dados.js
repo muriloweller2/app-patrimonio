@@ -2,7 +2,32 @@
 import { db } from './db.js';
 import { normalizar } from './ui.js';
 
-const vazio = () => ({ bens: [], grupos: [], subgrupos: [], locais: [], situacoes: [], desincorporados: [] });
+const vazio = () => ({ bens: [], grupos: [], subgrupos: [], locais: [], situacoes: [], desincorporados: [], empresas: [], retiradas: [] });
+
+/** "2026-12-01" → "01/12/2026" */
+const br = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
+/** "01/12/2026" → Date (meia-noite) ou null */
+export const deBR = (s) => { const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
+
+/** Retirada em aberto do bem (está fora do hospital agora) ou null. */
+export const foraDoHospital = (d, numero) =>
+  (d.retiradas || []).find((r) => r.status === 'FORA' && chaveNum(r.patrimonio) === chaveNum(numero)) || null;
+
+/** Dias de atraso (passou da previsão de retorno e ainda está fora); 0 = no prazo ou sem previsão. */
+export function diasAtraso(r) {
+  const p = deBR(r.previsao);
+  if (r.status !== 'FORA' || !p) return 0;
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+  return Math.max(0, Math.round((hoje - p) / 86400000));
+}
+
+/** Dias desde a retirada. */
+export function diasFora(r) {
+  const s = deBR(r.data);
+  if (!s) return 0;
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+  return Math.max(0, Math.round((hoje - s) / 86400000));
+}
 
 /** "001733" e "1733" contam como o mesmo número. */
 export const chaveNum = (v) => String(v ?? '').trim().replace(/^0+(?=\d)/, '').toLowerCase();
@@ -44,6 +69,7 @@ function ordenar(d) {
   d.subgrupos.sort((a, b) => comparar(a.grupo, b.grupo) || comparar(a.nome, b.nome));
   d.locais.sort(comparar);
   d.situacoes.sort(comparar);
+  d.empresas.sort((a, b) => comparar(a.nome, b.nome));
 }
 
 /** Insere ou substitui o item cuja chave bate com `anterior` (renomear) ou com a chave do próprio item. */
@@ -62,6 +88,7 @@ function remover(lista, chave, alvo) {
 const CH_GRUPO = (g) => [g.nome];
 const CH_SUB = (s) => [s.grupo, s.nome];
 const CH_LOCAL = (l) => [l];
+const CH_EMPRESA = (e) => [e.nome];
 
 /** Aplica uma operação na cópia local, para o app já refletir a mudança antes de enviar. */
 export function aplicarLocal(d, op) {
@@ -85,6 +112,24 @@ export function aplicarLocal(d, op) {
       if (b) b.localizacao = op.destino;
       break;
     }
+    case 'retirar': {
+      const data = op.data ? br(op.data) : new Date(op.quando || Date.now()).toLocaleDateString('pt-BR');
+      const resp = [op.responsavel?.nome, op.responsavel?.documento].filter(Boolean).join(' · ');
+      (op.bens || []).forEach((b) => (d.retiradas ||= []).unshift({
+        patrimonio: b.patrimonio, descricao: b.descricao, marcaModelo: [b.marca, b.modelo].filter(Boolean).join(' / '),
+        setor: b.localizacao || '', empresa: op.empresa?.nome || '', motivo: op.motivo, previsao: br(op.previsao),
+        status: 'FORA', retorno: '', obsRetorno: '', retirada: op.codigo, responsavel: resp, termo: '', data, pendente: true,
+      }));
+      break;
+    }
+    case 'retornar': {
+      const r = (d.retiradas || []).find((x) => x.status === 'FORA' && chaveNum(x.patrimonio) === chaveNum(op.patrimonio)
+        && (!op.retirada || x.retirada === op.retirada));
+      if (r) Object.assign(r, { status: 'RETORNOU', retorno: op.data ? br(op.data) : new Date(op.quando || Date.now()).toLocaleDateString('pt-BR'), obsRetorno: op.obs || '' });
+      break;
+    }
+    case 'salvarEmpresa': upsert(d.empresas, CH_EMPRESA, { nome: op.nome, cnpj: op.cnpj || '', telefone: op.telefone || '' }, op.anterior); break;
+    case 'excluirEmpresa': remover(d.empresas, CH_EMPRESA, [op.nome]); break;
     case 'salvarGrupo':
       upsert(d.grupos, CH_GRUPO, { codigo: op.codigo || '', nome: op.nome }, op.anterior);
       if (op.anterior) d.subgrupos.forEach((s) => igual(s.grupo, op.anterior[0]) && (s.grupo = op.nome)); // renomeou

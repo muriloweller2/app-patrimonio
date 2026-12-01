@@ -227,3 +227,14 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   `foto.js` 2560 px JPEG 0.85 (antes 1280/0.72 = causa principal das fotos ruins); editor trabalha em 3200 px.
   Leitor: pinça, zoom até 5x, foto cheia sem o `fillLightMode:'off'` que muitos celulares recusavam, recortes extras com cinza+contraste (reflexo/pouca luz).
   Só sintaxe verificada. **Aguardando teste real.**
+- 2026-12-01b (Codigo.gs `2026-12-01`, SW v43): **Retiradas** (empresas levam bens para conserto/manutenção/preventiva/calibração).
+  App: `#/retiradas` (`js/telas/retiradas.js`: Fora agora/Retornados agrupados por código, atraso em vermelho, botão Voltou / Todos voltaram, ler plaqueta → retorno, Termo = PDF da fila ou link do Drive, `mostrarTermo` ver/compartilhar)
+  e `#/retirar` (`js/telas/retirar.js`: data, vários bens (bloqueia desincorporado e quem já está fora), empresa (cadastro **Empresas**: nome, CNPJ, telefone; aba nova em Cadastros),
+  motivo em chips + detalhe, previsão 7/15/30 dias/data futura (`escolherData(..., {futuro})`), fotos da saída, quem retira (nome obrig., documento), assinatura na tela (`js/assinatura.js`)).
+  **Termo gerado no celular** (`js/termo.js`, canvas A4 150 dpi → JPEG → `montarPdf`; 1 termo por retirada, tabela Descrição/Marca-Modelo/Série/Setor/Patrimônio, quebra de página repete cabeçalho da tabela, texto singular/plural, assinaturas lado a lado).
+  Config do termo em Ajustes (kv `termo`: cabeçalho imagem, nome da instituição, nome e assinatura do responsável pelo patrimônio) — **cabeçalho NÃO fica no repo público**; usuário escolhe a imagem no celular.
+  Código RET-aammdd-N (kv `seqRet`). Ops `retirar {codigo, empresa, motivo, previsao, responsavel, bens[], fotos, docs[termo]}` e `retornar {retirada, patrimonio, obs}`; dados locais `retiradas`/`empresas`, `foraDoHospital`, `diasAtraso`.
+  Pendências liga itens pelo(s) nº(s) (`numsDe`/`mesmoBem`; retirada tem vários). Pesquisa: selo "Fora do hospital", ficha com Registrar retorno / Retirada; Início: atalho + aviso de atrasados.
+  Planilha: aba **Retiradas** (1 linha por bem, mais recente em cima, busca B2, cores condicionais: atrasado vermelho / fora laranja / retornou verde), aba **Empresas** oculta, pasta Drive "Patrimônio - Retiradas",
+  Retirada/Retorno no histórico (MOVIMENTOS com 4º item = coluna da data), Consulta e painel (caixas RETIRADA/RETORNO). `migrarRetiradas` (flag MIGRACAO_RET). Corrigido: `registrar` comparava data-número com texto (linha nova ia para o fim).
+  Testado no Chrome headless: termo 1 e 25 bens, telas, fluxo retirar → termo → retorno → Pendências. **Apps Script não testado na planilha real.**
