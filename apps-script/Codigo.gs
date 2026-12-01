@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-12-01d';
+const VERSAO_SCRIPT = '2026-12-01e';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -483,6 +483,25 @@ function migrarRetiradas3() {
 /** Caixinha "Mostrar retornados" na linha 2 da aba Retiradas (coluna Status; o rótulo fica na coluna Prazo). */
 function celRetornados() {
   return colLetra(CABECALHOS[ABAS.RET].indexOf('Status')) + '2';
+}
+
+/**
+ * Caixinha "Mostrar retornados": mostra/esconde e força a tela a redesenhar (sem isso as linhas só apareciam depois de rolar).
+ * Marcada: leva a seleção até o 1º retornado, que fica embaixo da lista.
+ */
+function alternarRetornados(sh) {
+  aplicarBusca(sh);
+  SpreadsheetApp.flush();
+  const caixa = sh.getRange(celRetornados());
+  if (caixa.getValue() === true && sh.getLastRow() >= 3) {
+    const iSt = CABECALHOS[ABAS.RET].indexOf('Status');
+    const st = sh.getRange(3, iSt + 1, sh.getLastRow() - 2, 1).getDisplayValues();
+    const k = st.findIndex(r => texto(r[0]) === 'RETORNOU');
+    if (k >= 0) { sh.getRange(3 + k, 1).activate(); SpreadsheetApp.flush(); return; }
+  }
+  sh.getRange('A3').activate(); // volta ao topo e redesenha
+  SpreadsheetApp.flush();
+  caixa.activate();
 }
 
 /** Retiradas: quem está FORA em cima (mais recente primeiro); quem RETORNOU embaixo (retorno mais recente primeiro). */
@@ -1490,7 +1509,7 @@ function onEdit(e) {
   if (nome === ABAS.BENS && e.range.getA1Notation() === 'B2') return organizarBens(e.source);
   if (nome === ABAS.DES && e.range.getA1Notation() === 'B2') return organizarDesincorporados(e.source);
   if (CELULA_BUSCA[nome] === e.range.getA1Notation()) return aplicarBusca(e.range.getSheet());
-  if (nome === ABAS.RET && e.range.getA1Notation() === celRetornados()) return aplicarBusca(e.range.getSheet());
+  if (nome === ABAS.RET && e.range.getA1Notation() === celRetornados()) return alternarRetornados(e.range.getSheet());
   if (e.range.getA1Notation() !== 'B1') return;
   if (nome === ABAS.CONSULTA) preencherConsulta(e.source);
   if (nome === ABAS.SETOR) preencherPorSetor(e.source);

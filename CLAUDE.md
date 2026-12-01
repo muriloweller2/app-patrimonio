@@ -251,3 +251,4 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
 - 2026-12-01e (Codigo.gs `2026-12-01d`): aba Retiradas — **retornados embaixo** (`ordenarRetiradas` no `arrumar`: FORA em cima por data, RETORNOU embaixo pelo retorno; regrava as fórmulas do Prazo),
   **verde claro** na linha do retornado (célula Prazo verde médio; FORA no prazo só a célula verde forte), **caixinha "Mostrar retornados"** na linha 2 (coluna Status, `celRetornados`;
   desmarcada = `aplicarBusca` esconde os RETORNOU; onEdit). `migrarRetiradas4` (flag `MIGRACAO_RET4`).
+- 2026-12-01f (Codigo.gs `2026-12-01e`): caixinha "Mostrar retornados" não redesenhava as linhas (só ao rolar) → `alternarRetornados`: aplicarBusca + flush + seleciona o 1º retornado (ou volta ao topo).
