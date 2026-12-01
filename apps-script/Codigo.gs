@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-12-01';
+const VERSAO_SCRIPT = '2026-12-01b';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -53,8 +53,9 @@ const CABECALHOS = {
   [ABAS.DES]: [...ROTULOS, ...EXTRAS_DES, LANCADO, 'ID', 'Data'],
   [ABAS.TRANSF]: ['Nº Patrimônio', 'Descrição', 'Setor de origem', 'Setor de destino', 'Motivo', LANCADO, 'ID', 'Data'],
   // Retiradas: 1 linha por bem; os bens da mesma retirada têm o mesmo código e o mesmo termo. Data = dia da retirada.
-  [ABAS.RET]: ['Nº Patrimônio', 'Descrição', 'Marca/Modelo', 'Setor', 'Empresa', 'Motivo', 'Previsão de retorno', 'Status',
-    'Data do retorno', 'Obs. do retorno', 'Retirada', 'Responsável', 'Termo', 'Fotos', LANCADO, 'ID', 'Data'],
+  // Prazo = fórmula (muda sozinha a cada dia) com cores: verde no prazo, amarelo vence hoje, vermelho atrasado. Sem "Lançado".
+  [ABAS.RET]: ['Nº Patrimônio', 'Descrição', 'Marca/Modelo', 'Setor', 'Empresa', 'Motivo', 'Previsão de retorno', 'Prazo', 'Status',
+    'Data do retorno', 'Obs. do retorno', 'Retirada', 'Responsável', 'Termo', 'Fotos', 'Pasta', 'ID', 'Data'],
   [ABAS.EMPRESAS]: ['Nome', 'CNPJ', 'Telefone'],
   [ABAS.GRUPOS]: ['Nome'],
   [ABAS.SUBGRUPOS]: ['Grupo', 'Nome'],
@@ -96,7 +97,7 @@ function processar(req) {
   if (!token || req.token !== token) return { ok: false, erro: 'Token inválido.' };
 
   // Foto só lê o Drive: não precisa esperar a vez na planilha
-  if (req.action === 'foto' || req.action === 'historico') return executarSeguro(req);
+  if (req.action === 'foto' || req.action === 'historico' || req.action === 'cabecalho') return executarSeguro(req);
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return { ok: false, erro: 'Planilha ocupada. O app tenta de novo sozinho.', versao: VERSAO_SCRIPT };
@@ -110,6 +111,7 @@ function processar(req) {
     migrarSemHora();
     migrarBusca();
     migrarRetiradas();
+    migrarRetiradas2();
     if (req.action === 'arrumar') { arrumarPendente(); return { ok: true, versao: VERSAO_SCRIPT }; }
     const ops = req.action === 'lote' ? (req.ops || []) : [req];
     const resultados = ops.map(executarSeguro);
@@ -161,6 +163,7 @@ function executar(op) {
     case 'transferir': return transferir(op);
     case 'retirar': return retirar(op);
     case 'retornar': return retornar(op);
+    case 'cabecalho': return lerCabecalho();
     case 'salvarEmpresa': return salvarAux(ABAS.EMPRESAS, 1, [op.nome, op.cnpj, op.telefone], op.anterior);
     case 'excluirEmpresa': return excluirAux(ABAS.EMPRESAS, [op.nome]);
     case 'salvarGrupo': return salvarGrupo(op);
@@ -395,9 +398,9 @@ function retirar(op) {
   });
   const m = momento(op.quando, op.data);
   const codigo = texto(op.codigo) || ('RET-' + Utilities.formatDate(new Date(), 'GMT', 'yyMMdd-HHmmss'));
-  const pasta = pastaDe('ret');
-  const termo = salvarArquivos(op.docs, codigo, 'doc', pasta, '_TERMO_').join(' ');
-  const fotos = salvarArquivos(op.fotos, codigo, 'foto', pasta, '_FOTO_').join(' ');
+  const pasta = pastaRetirada(codigo, empresa, m.data);
+  const termo = salvarNaPasta(op.docs, pasta, codigo + ' - Termo').join(' ');
+  const fotos = salvarNaPasta(op.fotos, pasta, codigo + ' - Foto da saída').join(' ');
   const previsao = /^\d{4}-\d{2}-\d{2}$/.test(op.previsao || '') ? momento(null, op.previsao).data : '';
   const resp = op.responsavel || {};
   const responsavel = [texto(resp.nome), texto(resp.documento)].filter(String).join(' · ');
@@ -406,7 +409,8 @@ function retirar(op) {
   bens.slice().reverse().forEach(b => { // invertido: com o mais recente em cima, o 1º bem fica no alto
     const marcaModelo = [texto(b.marca), texto(b.modelo)].filter(String).join(' / ');
     const r = registrar(ABAS.RET, [texto(b.patrimonio), texto(b.descricao), marcaModelo, texto(b.localizacao), empresa, texto(op.motivo),
-      previsao, 'FORA', '', '', codigo, responsavel, termo, fotos, false, op.id || '', m.data]);
+      previsao, '', 'FORA', '', '', codigo, responsavel, termo, fotos, pasta.getUrl(), op.id || '', m.data]);
+    sh.getRange(r, cab.indexOf('Prazo') + 1).setFormulaR1C1(FORMULA_PRAZO);
     sh.getRange(r, cab.indexOf('Previsão de retorno') + 1).setNumberFormat('dd/mm/yyyy');
     sh.getRange(r, cab.indexOf('Data do retorno') + 1).setNumberFormat('dd/mm/yyyy');
   });
@@ -438,20 +442,140 @@ function migrarRetiradas() {
   const sh = aba(ABAS.RET);
   prepararBusca(sh);
   const cab = CABECALHOS[ABAS.RET];
-  const L = (rot) => colLetra(cab.indexOf(rot));
-  const todas = sh.getRange(3, 1, Math.max(sh.getMaxRows() - 2, 1), cab.length);
-  const st = '$' + L('Status') + '3', prev = '$' + L('Previsão de retorno') + '3';
-  const regra = (f) => SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(f).setRanges([todas]);
-  sh.setConditionalFormatRules([
-    // Passou da previsão e ainda está fora: vermelho. Fora no prazo: laranja claro. Retornou: verde claro.
-    regra('=AND(' + st + '="FORA",' + prev + '<>"",' + prev + '<TODAY())').setBackground('#f8d7da').setFontColor('#8a1c1c').build(),
-    regra('=' + st + '="FORA"').setBackground('#fff4e0').build(),
-    regra('=' + st + '="RETORNOU"').setBackground('#e6f4ea').build(),
-  ]);
+  coresRetiradas(sh);
   sh.hideColumns(cab.indexOf('ID') + 1);
   ajustarLarguras(sh);
   esconderCadastros(ss);
   props.setProperty('MIGRACAO_RET', 'feito');
+}
+
+// Prazo: Previsão = coluna à esquerda (C[-1]), Status = C[1], Data do retorno = C[2]
+const FORMULA_PRAZO = '=IF(RC[1]="RETORNOU",IF(OR(RC[-1]="",RC[2]=""),"RETORNOU",IF(RC[2]>RC[-1],"RETORNOU COM ATRASO","RETORNOU NO PRAZO")),' +
+  'IF(RC[-1]="","SEM PREVISÃO",IF(RC[-1]<TODAY(),"ATRASADO "&(TODAY()-RC[-1])&IF(TODAY()-RC[-1]=1," DIA"," DIAS"),' +
+  'IF(RC[-1]=TODAY(),"VENCE HOJE","NO PRAZO (faltam "&(RC[-1]-TODAY())&IF(RC[-1]-TODAY()=1," dia)"," dias)")))))';
+
+/** Cores da aba Retiradas: célula Prazo com cor forte + linha inteira clarinha. */
+function coresRetiradas(sh) {
+  const cab = CABECALHOS[ABAS.RET];
+  const L = (rot) => colLetra(cab.indexOf(rot));
+  const linhas = Math.max(sh.getMaxRows() - 2, 1);
+  const todas = sh.getRange(3, 1, linhas, cab.length);
+  const prazo = sh.getRange(3, cab.indexOf('Prazo') + 1, linhas, 1);
+  const st = '$' + L('Status') + '3', prev = '$' + L('Previsão de retorno') + '3';
+  const atrasado = '=AND(' + st + '="FORA",' + prev + '<>"",' + prev + '<TODAY())';
+  const hoje = '=AND(' + st + '="FORA",' + prev + '<>"",' + prev + '=TODAY())';
+  const noPrazo = '=AND(' + st + '="FORA",' + prev + '<>"",' + prev + '>TODAY())';
+  const semPrev = '=AND(' + st + '="FORA",' + prev + '="")';
+  const voltou = '=' + st + '="RETORNOU"';
+  const regra = (f, r) => SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(f).setRanges([r]);
+  sh.setConditionalFormatRules([
+    // Vale a primeira regra que bate: primeiro a célula Prazo (cor forte), depois a linha toda (cor clara)
+    regra(atrasado, prazo).setBackground('#c62828').setFontColor('#ffffff').setBold(true).build(),
+    regra(hoje, prazo).setBackground('#f9c400').setFontColor('#000000').setBold(true).build(),
+    regra(noPrazo, prazo).setBackground('#2e7d32').setFontColor('#ffffff').setBold(true).build(),
+    regra(semPrev, prazo).setBackground('#ef8a00').setFontColor('#ffffff').setBold(true).build(),
+    regra(voltou, prazo).setBackground('#dfe3e8').setFontColor('#555555').build(),
+    regra(atrasado, todas).setBackground('#fde2e2').build(),
+    regra(hoje, todas).setBackground('#fff7d1').build(),
+    regra(noPrazo, todas).setBackground('#e7f4ea').build(),
+    regra(semPrev, todas).setBackground('#fff0dc').build(),
+    regra(voltou, todas).setFontColor('#777777').build(),
+  ]);
+  prazo.setHorizontalAlignment('center');
+}
+
+/** Uma vez: aba Retiradas sem "Lançado no Wareline", com Prazo (cores) e Pasta; arquivos antigos vão para a pasta organizada. */
+function migrarRetiradas2() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRACAO_RET2') === 'feito') return;
+  const sh = aba(ABAS.RET);
+  const cab = CABECALHOS[ABAS.RET];
+  const atual = () => sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+  if (atual().indexOf(LANCADO) >= 0) sh.deleteColumn(atual().indexOf(LANCADO) + 1);
+  if (atual().indexOf('Prazo') < 0) sh.insertColumnAfter(atual().indexOf('Previsão de retorno') + 1);
+  if (atual().indexOf('Pasta') < 0) sh.insertColumnBefore(atual().indexOf('ID') + 1);
+  sh.getRange(1, 1, 1, cab.length).setValues([cab]).setFontWeight('bold').setBackground('#1f4e5f').setFontColor('#ffffff');
+  const c = (rot) => cab.indexOf(rot) + 1;
+  const ult = sh.getLastRow();
+  if (ult >= 3) {
+    const n = ult - 2;
+    const vals = sh.getRange(3, 1, n, cab.length).getValues();
+    const termos = sh.getRange(3, c('Termo'), n, 1).getRichTextValues();
+    const fotos = sh.getRange(3, c('Fotos'), n, 1).getRichTextValues();
+    const pastas = {};
+    vals.forEach((r, i) => {
+      const cod = texto(r[c('Retirada') - 1]);
+      if (!texto(r[0]) || !cod) return;
+      sh.getRange(3 + i, c('Prazo')).setFormulaR1C1(FORMULA_PRAZO);
+      if (!pastas[cod]) {
+        const d = r[c('Data') - 1];
+        const serie = d instanceof Date ? (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000 : momento().data;
+        pastas[cod] = pastaRetirada(cod, texto(r[c('Empresa') - 1]), serie);
+        urlsDoRich(termos[i][0], '').split(' ').concat(urlsDoRich(fotos[i][0], '').split(' '))
+          .filter(String).forEach(u => moverParaPasta(u, pastas[cod]));
+      }
+      sh.getRange(3 + i, c('Pasta')).setRichTextValue(textoLinks(pastas[cod].getUrl(), 'PASTA'));
+    });
+  }
+  coresRetiradas(sh);
+  ajustarLarguras(sh);
+  props.setProperty('MIGRACAO_RET2', 'feito');
+}
+
+const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+
+/** Subpasta com esse nome (reaproveita se já existir). */
+function subpasta(mae, nome) {
+  nome = nome.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const ja = mae.getFoldersByName(nome);
+  return ja.hasNext() ? ja.next() : mae.createFolder(nome);
+}
+
+/** Patrimônio - Retiradas / 2026 / 12 - Dezembro / 01-12-2026 · RET-261201-1 · EMPRESA */
+function pastaRetirada(codigo, empresa, serieData) {
+  const d = new Date(Math.round((serieData - 25569) * 86400000));
+  const ano = d.getUTCFullYear(), mes = d.getUTCMonth(), dia = d.getUTCDate();
+  const dois = (x) => ('0' + x).slice(-2);
+  const pMes = subpasta(subpasta(pastaDe('ret'), String(ano)), dois(mes + 1) + ' - ' + MESES[mes]);
+  return subpasta(pMes, dois(dia) + '-' + dois(mes + 1) + '-' + ano + ' · ' + codigo + (empresa ? ' · ' + empresa : ''));
+}
+
+/** Salva com nomes legíveis: "RET-... - Termo.pdf", "RET-... - Foto da saída 2.jpg". */
+function salvarNaPasta(lista, pasta, base) {
+  if (!lista || !lista.length) return [];
+  return lista.map((a, i) => {
+    const ext = /pdf/.test(a.mime || '') ? '.pdf' : '.jpg';
+    const nome = base + (lista.length > 1 ? ' ' + (i + 1) : '') + ext;
+    const blob = Utilities.newBlob(Utilities.base64Decode(a.base64), a.mime || 'image/jpeg', nome);
+    return pasta.createFile(blob).getUrl();
+  });
+}
+
+/** Imagem do cabeçalho do termo: arquivo de imagem com "cabecalho" no nome, solto na pasta "Patrimônio - Retiradas". */
+function arquivoCabecalho() {
+  const it = pastaDe('ret').getFiles();
+  let achado = null;
+  while (it.hasNext()) {
+    const f = it.next();
+    const nome = f.getName().normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    if (/cabecalho/.test(nome) && /^image\//.test(f.getMimeType()) && (!achado || f.getLastUpdated() > achado.getLastUpdated())) achado = f;
+  }
+  return achado;
+}
+
+/** Só o id e a data do arquivo: o app baixa a imagem de novo apenas quando ela muda. */
+function infoCabecalho() {
+  try {
+    const f = arquivoCabecalho();
+    return f ? { id: f.getId(), versao: f.getLastUpdated().getTime() } : null;
+  } catch (err) { return null; }
+}
+
+function lerCabecalho() {
+  const f = arquivoCabecalho();
+  if (!f) return { cabecalho: null };
+  const blob = f.getBlob();
+  return { cabecalho: { id: f.getId(), versao: f.getLastUpdated().getTime(), mime: blob.getContentType(), base64: Utilities.base64Encode(blob.getBytes()) } };
 }
 
 function lerDados() {
@@ -495,6 +619,7 @@ function lerDados() {
     desincorporados: des.map(r => ({ data: r[iDesData], patrimonio: r[0], descricao: r[iDesc], motivo: r[cabDes.indexOf('Motivo')] || '' })),
     empresas: linhas(ABAS.EMPRESAS).map(r => ({ nome: r[0], cnpj: r[1], telefone: r[2] })),
     retiradas: linhasRetiradas(),
+    cabecalho: infoCabecalho(),
   };
 }
 
@@ -668,7 +793,7 @@ function registrar(nome, linha) {
     r = sh.getLastRow();
   }
   sh.getRange(r, cab.indexOf('Data') + 1).setNumberFormat('dd/mm/yyyy');
-  sh.getRange(r, cab.indexOf(LANCADO) + 1).insertCheckboxes();
+  if (cab.includes(LANCADO)) sh.getRange(r, cab.indexOf(LANCADO) + 1).insertCheckboxes();
   // Em Alterações, o rótulo do link vem da coluna Campo (Foto ou Documentos)
   const rotuloDe = nome === ABAS.ALT ? () => rotuloColuna(linha[cab.indexOf('Campo')]) : (i, j) => rotuloColuna(cab[j]);
   mascarar(sh.getRange(r, 1, 1, linha.length), rotuloDe);

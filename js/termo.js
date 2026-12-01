@@ -1,5 +1,5 @@
 // Termo de retirada de patrimônio em PDF, gerado no próprio celular (funciona sem internet).
-// Modelo do hospital: cabeçalho (imagem configurada em Ajustes), título, texto, tabela dos bens, dados da retirada e assinaturas.
+// Modelo do hospital: cabeçalho (imagem do Drive, pasta "Patrimônio - Retiradas"), título, texto, tabela dos bens, dados e assinaturas.
 import { db } from './db.js';
 import { montarPdf } from './pdf.js';
 
@@ -9,9 +9,8 @@ const TOPO = 100, LIMITE = H - 130; // abaixo do LIMITE fica só o rodapé
 const FONTE = 'Arial, Helvetica, sans-serif';
 const COLUNAS = [['DESCRIÇÃO', 320, 'descricao'], ['MARCA/MODELO', 210, 'marcaModelo'], ['Nº SÉRIE', 160, 'serie'], ['SETOR', 160, 'setor'], ['PATRIMÔNIO', 150, 'patrimonio']];
 
-/** Configuração do termo (Ajustes): { cabecalho: dataURL, instituicao, responsavel, assinatura: dataURL } */
-export const lerConfigTermo = async () => (await db.ler('kv', 'termo')) || {};
-export const salvarConfigTermo = (cfg) => db.gravar('kv', cfg, 'termo');
+/** Imagem do cabeçalho baixada do Drive (sync.js) — fica no celular, funciona sem internet. */
+export const temCabecalho = async () => !!(await db.ler('kv', 'cabecalho'))?.imagem;
 
 const carregarImagem = (src) => new Promise((ok) => {
   if (!src) return ok(null);
@@ -45,14 +44,15 @@ function finalidade(tipo, detalhe) {
 
 /**
  * dados = { codigo, data ('dd/mm/aaaa'), tipo, detalhe, previsao ('dd/mm/aaaa' ou ''), empresa {nome,cnpj,telefone},
- *           responsavel {nome, documento}, assinatura (dataURL ou null), bens: [{descricao, marca, modelo, serie, localizacao, patrimonio}] }
- * Devolve { blob, base64, mime, paginas, previa }.
+ *           responsavel {nome, documento}, assinatura (dataURL ou null),
+ *           patrimonio {nome, assinatura} (quem libera: responsável pelo patrimônio), bens: [{descricao, marca, modelo, serie, localizacao, patrimonio}] }
+ * Devolve { blob, base64, mime, paginas, previa, semCabecalho }.
  */
 export async function gerarTermo(dados) {
-  const cfg = await lerConfigTermo();
-  const [cab, assRet, assPat] = await Promise.all([carregarImagem(cfg.cabecalho), carregarImagem(dados.assinatura), carregarImagem(cfg.assinatura)]);
+  const cabSalvo = await db.ler('kv', 'cabecalho');
+  const pat = dados.patrimonio || {};
+  const [cab, assRet, assPat] = await Promise.all([carregarImagem(cabSalvo?.imagem), carregarImagem(dados.assinatura), carregarImagem(pat.assinatura)]);
   const varios = dados.bens.length > 1;
-  const inst = (cfg.instituicao || '').trim();
 
   const paginas = [];
   let g, y;
@@ -92,7 +92,6 @@ export async function gerarTermo(dados) {
     g.drawImage(cab, (W - cw) / 2, 60, cw, ch);
     y = 60 + ch + 70;
   } else {
-    if (inst) { fonte(30, true); g.textAlign = 'center'; g.fillText(inst.toUpperCase(), W / 2, 70); g.textAlign = 'left'; }
     y = 170;
   }
   fonte(38, true); g.textAlign = 'center';
@@ -101,7 +100,7 @@ export async function gerarTermo(dados) {
   g.textAlign = 'left'; y += 70;
 
   // ── Texto de abertura (singular/plural) ──
-  const local = inst ? `das dependências da ${inst}` : 'das dependências desta instituição';
+  const local = 'das dependências desta instituição';
   paragrafo(`Para fins de ciência e controle patrimonial, informamos que ${varios ? 'os equipamentos abaixo identificados foram retirados' : 'o equipamento abaixo identificado foi retirado'} ${local} ${finalidade(dados.tipo, dados.detalhe)}, encontrando-se temporariamente fora da instituição.`);
   y += 30;
 
@@ -163,7 +162,7 @@ export async function gerarTermo(dados) {
   };
   const r = dados.responsavel || {};
   blocoAss(MARGEM, assRet, 'RESPONSÁVEL PELA RETIRADA', r.nome, r.documento ? `Documento: ${r.documento}` : '');
-  blocoAss(W - MARGEM - 460, assPat, 'RESPONSÁVEL PELO PATRIMÔNIO', cfg.responsavel || '', '');
+  blocoAss(W - MARGEM - 460, assPat, 'RESPONSÁVEL PELO PATRIMÔNIO', pat.nome || '', '');
   y += 110;
 
   // ── Rodapé em todas as páginas ──
@@ -180,5 +179,5 @@ export async function gerarTermo(dados) {
   mini.width = 180; mini.height = Math.round(180 * H / W);
   mini.getContext('2d').drawImage(paginas[0], 0, 0, mini.width, mini.height);
   const base64 = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
-  return { blob, base64, mime: 'application/pdf', paginas: paginas.length, previa: mini.toDataURL('image/jpeg', 0.6) };
+  return { blob, base64, mime: 'application/pdf', paginas: paginas.length, previa: mini.toDataURL('image/jpeg', 0.6), semCabecalho: !cab };
 }

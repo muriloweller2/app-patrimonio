@@ -60,10 +60,23 @@ export async function alterarBem(anterior, bem, fotos = [], docs = [], data) {
 
 /** Envia o que estiver pendente e atualiza a cópia local com a planilha. */
 /** Recarrega da planilha e reaplica o que ainda não foi aceito. */
+/** Cabeçalho do termo de retirada: imagem guardada no Drive (pasta "Patrimônio - Retiradas"); baixa só quando muda. */
+async function atualizarCabecalho(info) {
+  const atual = await db.ler('kv', 'cabecalho');
+  if (!info) return; // script antigo ou imagem tirada da pasta: mantém a cópia que já está no celular
+  if (atual && atual.id === info.id && atual.versao === info.versao) return;
+  const r = await chamar('cabecalho');
+  if (r.ok && r.cabecalho) {
+    const c = r.cabecalho;
+    await db.gravar('kv', { id: c.id, versao: c.versao, imagem: `data:${c.mime};base64,${c.base64}` }, 'cabecalho');
+  }
+}
+
 async function baixarDados() {
   const r = await chamar('dados');
   if (!r.ok) return false;
-  const { ok, id, ...dados } = r;
+  const { ok, id, cabecalho, ...dados } = r;
+  atualizarCabecalho(cabecalho).catch(() => {});
   await db.gravar('kv', structuredClone(dados), 'base'); // planilha "pura": permite cancelar itens da fila sem internet
   // Só o que ainda espera envio; o que a planilha recusou não conta como cadastrado
   const resto = (await db.todos('fila')).filter((o) => o.estado !== 'erro').sort((a, b) => a.criado - b.criado);

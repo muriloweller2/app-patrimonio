@@ -238,3 +238,11 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   Planilha: aba **Retiradas** (1 linha por bem, mais recente em cima, busca B2, cores condicionais: atrasado vermelho / fora laranja / retornou verde), aba **Empresas** oculta, pasta Drive "Patrimônio - Retiradas",
   Retirada/Retorno no histórico (MOVIMENTOS com 4º item = coluna da data), Consulta e painel (caixas RETIRADA/RETORNO). `migrarRetiradas` (flag MIGRACAO_RET). Corrigido: `registrar` comparava data-número com texto (linha nova ia para o fim).
   Testado no Chrome headless: termo 1 e 25 bens, telas, fluxo retirar → termo → retorno → Pendências. **Apps Script não testado na planilha real.**
+- 2026-12-01c (Codigo.gs `2026-12-01b`, SW v44) — pedidos do usuário sobre Retiradas:
+  **Cabeçalho do termo vem do Drive**: imagem com "cabecalho" no nome solta na pasta "Patrimônio - Retiradas" (`arquivoCabecalho`); `dados` traz `cabecalho {id, versao}`,
+  o app baixa com a ação `cabecalho` só quando muda e guarda em kv `cabecalho` (`atualizarCabecalho` em sync.js). **Seção Termo saiu de Ajustes** (kv `termo` não é mais usado).
+  Nova retirada: campo **Responsável pelo patrimônio** (nome lembrado em kv `respPatrimonio`) + **assinatura dele na tela** (a cada termo). Texto do termo: "desta instituição".
+  Drive organizado: `Patrimônio - Retiradas / 2026 / 12 - Dezembro / 01-12-2026 · RET-... · EMPRESA` com "RET-... - Termo.pdf" e "RET-... - Foto da saída N.jpg" (`pastaRetirada`, `salvarNaPasta`).
+  Aba Retiradas: **sem "Lançado no Wareline"**, coluna **Prazo** (fórmula `FORMULA_PRAZO`: NO PRAZO (faltam N dias) / VENCE HOJE / ATRASADO N DIAS / SEM PREVISÃO / RETORNOU…)
+  com cores (`coresRetiradas`: célula forte verde/amarelo/vermelho/laranja/cinza + linha clara), coluna **Pasta**. `migrarRetiradas2` (flag `MIGRACAO_RET2`) converte a aba e move arquivos antigos.
+  `registrar` só põe caixinha se a aba tem LANCADO. Só sintaxe verificada. **Aguardando teste real.**

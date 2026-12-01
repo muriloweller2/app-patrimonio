@@ -3,12 +3,9 @@ import { lerConfig, salvarConfig, tipoConexao } from '../config.js';
 import { chamar } from '../api.js';
 import { recarregarDados } from '../sync.js';
 import { esc, toast, botoesLimpar } from '../ui.js';
-import { lerConfigTermo, salvarConfigTermo, gerarTermo } from '../termo.js';
-import { coletarAssinatura } from '../assinatura.js';
-import { mostrarTermo } from './retiradas.js';
 
 export const titulo = 'Ajustes';
-export const VERSAO_APP = 'v43 (01/12)'; // subir junto com o CACHE do sw.js
+export const VERSAO_APP = 'v44 (01/12)'; // subir junto com o CACHE do sw.js
 
 export function render(el) {
   const cfg = lerConfig();
@@ -51,35 +48,6 @@ export function render(el) {
         O envio dos bens é sempre pelo botão Enviar em Pendências (grupos, subgrupos, localizações e situações vão sozinhos). Com "Só no Wi-Fi", o app pede confirmação antes de enviar pelos dados móveis e não baixa a planilha sozinho fora do Wi-Fi.</small>
       </div>
     </div>
-    <div class="cartao" id="termo">
-      <p class="secao" style="margin-top:0">Termo de retirada</p>
-      <div class="campo">
-        <span class="rotulo">Cabeçalho (logos, endereço, CNPJ) <small class="dica">imagem</small></span>
-        <div class="termo-cab" id="cab-previa" hidden><img alt="Cabeçalho do termo"></div>
-        <div class="linha-botoes">
-          <button type="button" class="botao botao--sec" id="cab-escolher">${icone('imagem')} Escolher imagem</button>
-          <button type="button" class="botao botao--sec" id="cab-tirar" hidden>${icone('lixeira')} Remover</button>
-        </div>
-      </div>
-      <div class="campo">
-        <label for="inst">Nome da instituição <small class="dica">vai no texto do termo</small></label>
-        <input class="entrada" id="inst" placeholder="Ex.: Irmandade Santa Casa de …">
-      </div>
-      <div class="campo">
-        <label for="resp-pat">Seu nome <small class="dica">responsável pelo patrimônio</small></label>
-        <input class="entrada" id="resp-pat" autocapitalize="words">
-      </div>
-      <div class="campo">
-        <span class="rotulo">Sua assinatura <small class="dica">opcional · entra em todo termo</small></span>
-        <div class="assinatura-previa" id="ass-previa" hidden><img alt="Sua assinatura"></div>
-        <div class="linha-botoes">
-          <button type="button" class="botao botao--sec" id="ass-fazer">${icone('assinatura')} Assinar</button>
-          <button type="button" class="botao botao--sec" id="ass-tirar" hidden>${icone('lixeira')} Apagar</button>
-        </div>
-      </div>
-      <button type="button" class="botao botao--sec botao--bloco" id="exemplo">${icone('documento')} Ver termo de exemplo</button>
-      <small>Fica salvo só neste celular.</small>
-    </div>
     <p class="sub" style="text-align:center">Versão do app: ${VERSAO_APP}</p>
   `;
 
@@ -92,8 +60,6 @@ export function render(el) {
     toast(r.value === 'sim' ? 'Pode usar os dados móveis' : 'Só no Wi-Fi (pede confirmação nos dados móveis)', 'ok');
     recarregarDados();
   }));
-
-  ligarTermo($);
 
   $('ver').onclick = () => {
     const t = $('token');
@@ -134,56 +100,4 @@ export function render(el) {
       btn.textContent = 'Testar';
     }
   };
-}
-
-/** Ajustes do termo de retirada: cabeçalho, instituição, seu nome e sua assinatura (salvos no celular). */
-async function ligarTermo($) {
-  let cfg = await lerConfigTermo();
-  const salvar = async (mudanca, msg) => { cfg = { ...cfg, ...mudanca }; await salvarConfigTermo(cfg); mostrar(); if (msg) toast(msg, 'ok'); };
-  function mostrar() {
-    $('cab-previa').hidden = !cfg.cabecalho; $('cab-tirar').hidden = !cfg.cabecalho;
-    if (cfg.cabecalho) $('cab-previa').querySelector('img').src = cfg.cabecalho;
-    $('ass-previa').hidden = !cfg.assinatura; $('ass-tirar').hidden = !cfg.assinatura;
-    if (cfg.assinatura) $('ass-previa').querySelector('img').src = cfg.assinatura;
-    $('ass-fazer').innerHTML = `${icone('assinatura')} ${cfg.assinatura ? 'Refazer' : 'Assinar'}`;
-  }
-  $('inst').value = cfg.instituicao || '';
-  $('resp-pat').value = cfg.responsavel || '';
-  $('inst').onchange = () => salvar({ instituicao: $('inst').value.trim() }, 'Salvo');
-  $('resp-pat').onchange = () => salvar({ responsavel: $('resp-pat').value.trim() }, 'Salvo');
-
-  $('cab-escolher').onclick = () => {
-    const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = 'image/*';
-    inp.onchange = async () => {
-      const arq = inp.files[0];
-      if (!arq) return;
-      // Guarda numa largura boa para impressão (até 1600 px), em JPEG
-      const img = await createImageBitmap(arq);
-      const k = Math.min(1, 1600 / img.width);
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      const g = c.getContext('2d');
-      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-      g.drawImage(img, 0, 0, c.width, c.height);
-      salvar({ cabecalho: c.toDataURL('image/jpeg', 0.9) }, 'Cabeçalho salvo');
-    };
-    inp.click();
-  };
-  $('cab-tirar').onclick = () => confirm('Remover o cabeçalho do termo?') && salvar({ cabecalho: '' }, 'Removido');
-  $('ass-fazer').onclick = async () => {
-    const png = await coletarAssinatura('Sua assinatura', $('resp-pat').value.trim());
-    if (png) salvar({ assinatura: png }, 'Assinatura salva');
-  };
-  $('ass-tirar').onclick = () => confirm('Apagar sua assinatura?') && salvar({ assinatura: '' }, 'Apagada');
-  $('exemplo').onclick = async () => {
-    const pdf = await gerarTermo({
-      codigo: 'RET-EXEMPLO', data: new Date().toLocaleDateString('pt-BR'), tipo: 'Conserto', detalhe: 'não liga',
-      previsao: '', empresa: { nome: 'Empresa de Exemplo Ltda', cnpj: '00.000.000/0001-00', telefone: '(00) 0000-0000' },
-      responsavel: { nome: 'Nome do técnico', documento: '00.000.000-0' }, assinatura: null,
-      bens: [{ descricao: 'TELEVISÃO LED', marca: 'PHILCO', modelo: '', serie: '', localizacao: 'UTI', patrimonio: '003833' }],
-    });
-    mostrarTermo('RET-EXEMPLO', pdf.blob);
-  };
-  mostrar();
 }

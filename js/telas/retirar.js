@@ -82,6 +82,12 @@ export async function render(el) {
         <div class="assinatura-previa" id="ass-previa" hidden><img alt="Assinatura"></div>
         <button type="button" class="botao botao--sec" id="assinar">${icone('assinatura')} Assinar na tela</button>
       </div>
+      <div class="campo">
+        <label for="resp-pat">Responsável pelo patrimônio <small class="dica">você · o nome fica lembrado</small></label>
+        <input class="entrada" id="resp-pat" placeholder="Seu nome" autocapitalize="words">
+        <div class="assinatura-previa" id="ass-pat-previa" hidden><img alt="Sua assinatura"></div>
+        <button type="button" class="botao botao--sec" id="assinar-pat">${icone('assinatura')} Sua assinatura</button>
+      </div>
       <button class="botao botao--bloco botao--retirada botao--grande" type="submit" id="salvar">${icone('documento')} Gerar termo e salvar</button>
     </form>
   `;
@@ -92,7 +98,9 @@ export async function render(el) {
   const data = ligarCampoData($('data'));
   const anexos = ligarAnexos(el);
   botoesLimpar(el, icone);
-  let empresa = null, tipo = '', previsao = '', assinatura = null;
+  let empresa = null, tipo = '', previsao = '', assinatura = null, assPat = null;
+  db.ler('kv', 'respPatrimonio').then((n) => { if (n && !$('resp-pat').value) $('resp-pat').value = n; });
+  $('resp-pat').addEventListener('change', () => db.gravar('kv', $('resp-pat').value.trim(), 'respPatrimonio'));
   const itens = [];
 
   // ── Empresa ──
@@ -135,6 +143,12 @@ export async function render(el) {
     desenhar();
   };
 
+  $('assinar-pat').onclick = async () => {
+    const png = await coletarAssinatura('Responsável pelo patrimônio', $('resp-pat').value.trim());
+    if (png) assPat = png;
+    desenhar();
+  };
+
   function desenhar() {
     $('empresa').querySelector('.seletor__valor').textContent = empresa ? empresa.nome : '';
     $('empresa').classList.toggle('seletor--vazio', !empresa);
@@ -149,6 +163,9 @@ export async function render(el) {
     $('ass-previa').hidden = !assinatura;
     if (assinatura) $('ass-previa').querySelector('img').src = assinatura;
     $('assinar').innerHTML = `${icone('assinatura')} ${assinatura ? 'Refazer assinatura' : 'Assinar na tela'}`;
+    $('ass-pat-previa').hidden = !assPat;
+    if (assPat) $('ass-pat-previa').querySelector('img').src = assPat;
+    $('assinar-pat').innerHTML = `${icone('assinatura')} ${assPat ? 'Refazer sua assinatura' : 'Sua assinatura'}`;
     $('lista').innerHTML = itens.map((b, i) => `
       <li>
         <div>
@@ -223,7 +240,8 @@ export async function render(el) {
       campo(faltando[0]).scrollIntoView({ behavior: 'smooth', block: 'center' });
       return toast(faltando[0] === 'bens' ? 'Adicione pelo menos um bem' : faltando[0] === 'tipo' && tipo === 'Outro' ? 'Em "Outro", escreva o motivo nos detalhes' : 'Preencha os campos obrigatórios', 'erro');
     }
-    if (!assinatura && !confirm('Sem assinatura na tela. O termo sai com a linha em branco para assinar no papel. Continuar?')) return;
+    const faltaAss = [!assinatura && 'de quem retira', !assPat && 'sua'].filter(Boolean);
+    if (faltaAss.length && !confirm(`Sem assinatura ${faltaAss.join(' e ')} na tela. O termo sai com a linha em branco para assinar no papel. Continuar?`)) return;
 
     $('salvar').disabled = true;
     $('salvar').textContent = 'Gerando termo…';
@@ -231,7 +249,11 @@ export async function render(el) {
       const codigo = await proximoCodigo(data.valor());
       const responsavel = { nome: $('resp').value.trim(), documento: $('doc').value.trim() };
       const bens = itens.map((b) => ({ patrimonio: b.patrimonio, descricao: b.descricao, marca: b.marca || '', modelo: b.modelo || '', serie: b.serie || '', localizacao: b.localizacao || '' }));
-      const pdf = await gerarTermo({ codigo, data: dataBR(data.valor()), tipo, detalhe, previsao: dataBR(previsao), empresa, responsavel, assinatura, bens });
+      const nomePat = $('resp-pat').value.trim();
+      if (nomePat) await db.gravar('kv', nomePat, 'respPatrimonio');
+      const pdf = await gerarTermo({ codigo, data: dataBR(data.valor()), tipo, detalhe, previsao: dataBR(previsao), empresa, responsavel, assinatura,
+        patrimonio: { nome: nomePat, assinatura: assPat }, bens });
+      if (pdf.semCabecalho) toast('Termo sem o cabeçalho: coloque a imagem "cabecalho" na pasta "Patrimônio - Retiradas" do Drive', 'aviso');
       const op = {
         codigo, empresa, motivo: detalhe ? `${tipo}: ${detalhe}` : tipo, previsao, responsavel, bens,
         fotos: anexos.novasFotos(), docs: [{ base64: pdf.base64, mime: pdf.mime, paginas: pdf.paginas, previa: pdf.previa }],
