@@ -281,7 +281,7 @@ export async function escanearDocumento({ inicio = 0, cru = false } = {}) {
           toast('O celular entregou uma foto pequena por aqui. Para nota fiscal, use "Câmera do celular" (bem mais nítida).', 'aviso');
         }
         // Pelo automático com a folha achada: pula o ajuste dos cantos e já mostra a página pronta
-        const r = await editarPagina(foto, cantos, inicio + paginas.length + 1, automatico && achou);
+        const r = await editarPagina(foto, cantos, inicio + paginas.length + 1, automatico && achou, cru ? 'Adicionar ao documento' : 'Concluir');
         if (r?.pagina) paginas.push(r.pagina);
         atualizar();
         if (r?.acao === 'concluir') return concluir();
@@ -323,6 +323,7 @@ export async function escanearDocumento({ inicio = 0, cru = false } = {}) {
     $('[data-nativa]').onclick = async () => { pausado = true; const f = await escolherArquivo(true); pausado = false; usar(f); };
     $('[data-concluir]').onclick = concluir;
     const sair = () => {
+      if (cru && paginas.length) return terminar({ lista: paginas }); // juntando a um documento: fechar = adicionar o que já tirou
       if (paginas.length && !confirm(`Descartar as ${paginas.length} página(s) escaneadas?`)) return;
       terminar(null);
     };
@@ -338,7 +339,7 @@ export async function escanearDocumento({ inicio = 0, cru = false } = {}) {
  * Tela de uma página: 1) arrastar os cantos  2) ver o resultado (realce, girar).
  * Resolve com { acao: 'outra'|'concluir', pagina } ou null (refazer/cancelar).
  */
-function editarPagina(foto, cantosIniciais, numero, direto = false) {
+function editarPagina(foto, cantosIniciais, numero, direto = false, rotuloConcluir = 'Concluir') {
   return new Promise((resolve) => {
     let cantos = cantosIniciais.map((p) => ({ ...p }));
     let etapa = 'cantos';
@@ -374,7 +375,7 @@ function editarPagina(foto, cantosIniciais, numero, direto = false) {
           </div>
           <div class="linha-botoes">
             <button type="button" class="botao botao--sec" data-outra>${icone('mais')} Outra página</button>
-            <button type="button" class="botao botao--incorporar" data-concluir>${icone('ok')} Concluir</button>
+            <button type="button" class="botao botao--incorporar" data-concluir>${icone('ok')} ${rotuloConcluir}</button>
           </div>
         </div>
       </div>`;

@@ -5,7 +5,7 @@ import { prepararFoto, links, pendentesDoBem, carregarArquivo, dataUrl, abrirPdf
 import { tirarFoto } from './camera-foto.js';
 import { editarFoto } from './editor-foto.js';
 import { escanearDocumento } from './scanner.js';
-import { editarDocumento } from './doc-editar.js';
+import { editarDocumento, adicionarPaginas } from './doc-editar.js';
 
 /** Textos mudam por tela (a desincorporação usa "Fotos da baixa" e "Termo de desincorporação"). */
 export const anexosHtml = ({ fotos = 'Fotos do bem', docs = 'Documentos', dicaDocs = 'nota fiscal, termo… opcional', botao = 'Escanear documento' } = {}) => `
@@ -17,7 +17,8 @@ export const anexosHtml = ({ fotos = 'Fotos do bem', docs = 'Documentos', dicaDo
   <div class="campo" data-campo="docs">
     <span class="rotulo">${docs} <small class="dica">${dicaDocs}</small></span>
     <ul class="docs" data-docs></ul>
-    <button type="button" class="botao botao--sec" data-escanear>${icone('scanner')} ${botao}</button>
+    <button type="button" class="botao botao--sec" data-escanear data-rotulo="${botao}">${icone('scanner')} ${botao}</button>
+    <p class="sub" data-docs-dica hidden>Para pôr mais uma página num documento, use o <b>+</b> dele.</p>
   </div>`;
 
 const kb = (base64) => `${Math.max(1, Math.round(base64.length * 0.75 / 1024))} KB`;
@@ -52,13 +53,18 @@ export function ligarAnexos(el, { nomeDoc = 'Documento' } = {}) {
   }
 
   function desenharDocs() {
+    const bEsc = $('[data-escanear]');
+    if (bEsc) bEsc.innerHTML = `${icone('scanner')} ${docs.length ? 'Escanear outro documento (separado)' : bEsc.dataset.rotulo}`;
+    const dDica = $('[data-docs-dica]');
+    if (dDica) dDica.hidden = !docs.length;
     $('[data-docs]').innerHTML = docs.map((d, i) => `
       <li>
         <button type="button" class="docs__ver" data-ver="${i}">
           ${d.previa ? `<img src="${d.previa}" alt="">` : `<span class="docs__ico">${icone('documento')}</span>`}
           <span><b>${nomeDoc} ${i + 1}</b><small>${d.remoto ? 'Na planilha (Drive)' : `${d.paginas} página(s) · ${kb(d.base64)} · aguardando envio`}</small></span>
         </button>
-        <button type="button" class="botao botao--sec botao--icone" data-editar-doc="${i}" aria-label="Editar documento ${i + 1}">${icone('editar')}</button>
+        <button type="button" class="botao botao--sec botao--icone" data-pagina-doc="${i}" aria-label="Adicionar página ao documento ${i + 1}" title="Adicionar página">${icone('mais')}</button>
+        <button type="button" class="botao botao--sec botao--icone" data-editar-doc="${i}" aria-label="Editar documento ${i + 1}" title="Editar páginas e marcações">${icone('editar')}</button>
         <button type="button" class="botao botao--sec botao--icone" data-tirar-doc="${i}" aria-label="Remover documento ${i + 1}">${icone('lixeira')}</button>
       </li>`).join('');
   }
@@ -105,6 +111,17 @@ export function ligarAnexos(el, { nomeDoc = 'Documento' } = {}) {
     } catch (err) { toast('Scanner: ' + err.message, 'erro'); }
   };
   $('[data-docs]').addEventListener('click', async (e) => {
+    const mais = e.target.closest('[data-pagina-doc]');
+    if (mais) {
+      const i = Number(mais.dataset.paginaDoc);
+      try {
+        const novo = await adicionarPaginas(docs[i]);
+        if (!novo) return;
+        docs[i] = novo; mudou = true; desenharDocs();
+        toast(`Página adicionada: o documento ${i + 1} agora tem ${novo.paginas} página(s). Salve para enviar.`, 'ok');
+      } catch (err) { toast('Não consegui abrir o documento: ' + err.message, 'erro'); }
+      return;
+    }
     const ed = e.target.closest('[data-editar-doc]');
     if (ed) {
       const i = Number(ed.dataset.editarDoc);

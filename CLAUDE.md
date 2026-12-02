@@ -297,3 +297,7 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   `montarPdf` agora grava, em objetos que os leitores ignoram, a imagem sem marcas + JSON das marcações (`/Type /AppPatrimonio`) → marcas continuam editáveis.
   PDFs antigos abrem (marcas já pintadas, só dá para marcar por cima). Sem mudança no Apps Script.
   Testado: ida e volta do PDF no Node + pypdf strict; tela no Chrome headless (marcar página, subir, salvar, reler). Não testado no celular nem com PDF vindo do Drive.
+- 2026-12-02k (SW v54): adicionar página ao documento não funcionava na prática: no modo `cru` o X da câmera perguntava "Descartar?" e jogava fora as fotos.
+  Agora no modo cru fechar a câmera = adicionar o que já tirou; botão do resultado vira "Adicionar ao documento". Formulário: cada documento tem **+** (adicionarPaginas:
+  scanner direto e junta no fim do mesmo PDF), lápis (editar) e lixeira; o botão de baixo vira "Escanear outro documento (separado)" quando já há documento.
+  Testado no Chrome headless com câmera falsa: foto → Avançar → Outra página → X = documento com 2 páginas.

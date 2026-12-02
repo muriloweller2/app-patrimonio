@@ -39,6 +39,23 @@ async function bytesDo(doc) {
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }
 
+const comoDoc = async (paginas) => {
+  const pdf = await montarPdf(paginas);
+  return { base64: await paraBase64(pdf), mime: 'application/pdf', paginas: paginas.length, previa: paginas[0].mini };
+};
+
+/** Botão "+ página" do documento: abre o scanner e junta as fotos no fim do MESMO documento. */
+export async function adicionarPaginas(doc) {
+  toast('Abrindo o documento…');
+  const paginas = lerPdf(await bytesDo(doc));
+  const r = await escanearDocumento({ inicio: paginas.length, cru: true });
+  if (!r?.lista?.length) return null;
+  paginas.push(...r.lista);
+  if (!doc.previa) paginas[0].mini = miniDe(await paraCanvas(paginas[0].jpeg));
+  else paginas[0].mini = doc.previa;
+  return comoDoc(paginas);
+}
+
 /** doc = { remoto } ou { base64, ... } → novo doc { base64, mime, paginas, previa } ou null (sem mudança). */
 export async function editarDocumento(doc) {
   toast('Abrindo o documento…');
@@ -131,8 +148,7 @@ export async function editarDocumento(doc) {
       const b = $('[data-salvar]');
       b.disabled = true; b.textContent = 'Montando…';
       try {
-        const pdf = await montarPdf(paginas);
-        fim({ base64: await paraBase64(pdf), mime: 'application/pdf', paginas: paginas.length, previa: paginas[0].mini });
+        fim(await comoDoc(paginas));
       } catch (err) {
         toast('Não consegui montar o PDF: ' + err.message, 'erro');
         b.disabled = false; b.textContent = 'Salvar';
