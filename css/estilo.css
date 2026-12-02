@@ -393,7 +393,8 @@ input[type=search]::-webkit-search-cancel-button { display: none; }
 .selo--erro { background: color-mix(in srgb, var(--cor-desincorporar) 18%, var(--superficie)); color: var(--cor-desincorporar); }
 .selo--aviso { background: color-mix(in srgb, var(--cor-aviso) 22%, var(--superficie)); color: var(--texto); }
 .selo--ok { background: color-mix(in srgb, var(--cor-incorporar) 18%, var(--superficie)); color: var(--cor-incorporar); }
-.ficha { display: grid; gap: 12px; overflow-y: auto; }
+.ficha { display: grid; gap: 12px; overflow-y: auto; grid-auto-rows: max-content; align-content: start; }
+.ficha__tit { margin: 4px 0 -4px; font-weight: 700; color: var(--texto-suave); font-size: 14px; }
 .ficha dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0; }
 .ficha dt { color: var(--texto-suave); font-size: 14px; }
 .ficha dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
@@ -502,9 +503,9 @@ dialog.editor:not([open]) { display: none; }
 .docs__ver small { color: var(--texto-suave); font-size: 13px; }
 
 /* ── Fotos na ficha (deslizar) ── */
-.ficha__fotos { position: relative; display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; cursor: zoom-in; }
+.ficha__fotos { position: relative; display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; cursor: zoom-in; }
 .ficha__fotos figure { flex: 0 0 100%; margin: 0; scroll-snap-align: center; display: grid; place-items: center; min-height: 80px; }
-.ficha__fotos img { display: block; width: 100%; max-height: 240px; object-fit: contain; background: var(--fundo); border-radius: var(--raio-p); border: 1px solid var(--borda); }
+.ficha__fotos img { display: block; width: 100%; height: 240px; object-fit: contain; background: var(--fundo); border-radius: var(--raio-p); border: 1px solid var(--borda); }
 .ficha__fotos--cheia { cursor: zoom-out; }
 .ficha__fotos--cheia img { max-height: none; }
 .ficha__conta { position: sticky; right: 8px; align-self: flex-end; margin-left: -120px; flex: none; padding: 2px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; background: rgb(0 0 0 / 60%); color: #fff; pointer-events: none; }
@@ -764,3 +765,18 @@ dialog.editor:not([open]) { display: none; }
 .tabela .linha--ok td { color: var(--texto-suave); }
 .tabela__vazio { padding: 40px 16px !important; text-align: center; color: var(--texto-suave); }
 .tabela__mais { display: flex; margin: 12px auto 0; min-height: 42px; }
+
+/* ── Visor de fotos em tela cheia ── */
+dialog.visor { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #000; color: #fff; }
+dialog.visor:not([open]) { display: none; }
+dialog.visor::backdrop { background: #000; }
+.visor__area { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; }
+.visor__area img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+.visor__area--real { overflow: auto; place-items: start; }
+.visor__area--real img { max-width: none; max-height: none; cursor: zoom-out; }
+.visor__x, .visor__seta { position: fixed; display: grid; place-items: center; border: 0; border-radius: 99px; background: rgb(0 0 0 / 55%); color: #fff; cursor: pointer; }
+.visor__x { top: calc(12px + env(safe-area-inset-top)); right: 12px; width: 44px; height: 44px; }
+.visor__seta { top: 50%; transform: translateY(-50%); width: 48px; height: 64px; font-size: 40px; line-height: 1; }
+.visor__seta--esq { left: 8px; } .visor__seta--dir { right: 8px; }
+.visor__conta { position: fixed; bottom: calc(14px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); padding: 2px 12px; border-radius: 99px; background: rgb(0 0 0 / 55%); font-size: 13px; }
+.visor__conta:empty { display: none; }

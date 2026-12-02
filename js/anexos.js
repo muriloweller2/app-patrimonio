@@ -151,7 +151,13 @@ export async function mostrarAnexos(caixaFotos, caixaDocs, bem) {
   caixaFotos.hidden = !fotos.length;
   caixaFotos.innerHTML = fotos.map((f, i) => `<figure data-i="${i}">${f.url ? `<img src="${f.url}" alt="Foto ${i + 1}">` : '<p class="sub">Carregando…</p>'}</figure>`).join('');
   if (fotos.length > 1) caixaFotos.insertAdjacentHTML('beforeend', `<span class="ficha__conta">${fotos.length} fotos · deslize</span>`);
-  caixaFotos.onclick = () => caixaFotos.classList.toggle('ficha__fotos--cheia');
+  // Tocar numa foto abre em tela cheia (com zoom e as outras fotos ao lado)
+  caixaFotos.onclick = (e) => {
+    const fig = e.target.closest('figure');
+    if (!fig) return;
+    const urls = [...caixaFotos.querySelectorAll('figure')].map((f) => f.querySelector('img')?.src || '');
+    verFotos(urls, Number(fig.dataset.i));
+  };
   fotos.forEach((f, i) => {
     if (!f.remoto) return;
     const fig = caixaFotos.querySelector(`[data-i="${i}"]`);
@@ -160,11 +166,47 @@ export async function mostrarAnexos(caixaFotos, caixaDocs, bem) {
       .catch((err) => { fig.innerHTML = `<p class="sub">Não carregou: ${esc(err.message)}</p><a class="botao botao--sec" href="${esc(f.remoto)}" target="_blank" rel="noopener">Abrir no Drive</a>`; });
   });
 
-  caixaDocs.hidden = !docs.length;
-  caixaDocs.innerHTML = docs.map((d, i) => `
+  caixaDocs.hidden = false;
+  caixaDocs.innerHTML = docs.length ? docs.map((d, i) => `
     <li><button type="button" class="docs__ver" data-ver="${i}">
       ${d.previa ? `<img src="${d.previa}" alt="">` : `<span class="docs__ico">${icone('documento')}</span>`}
       <span><b>Documento ${i + 1}</b><small>${d.remoto ? 'Abrir no Drive' : `${d.paginas} página(s) · aguardando envio`}</small></span>
-    </button></li>`).join('');
+    </button></li>`).join('') : '<li class="sub">Nenhum documento anexado (nota fiscal, termo…). Para anexar, use Alterar → Escanear documento.</li>';
   caixaDocs.onclick = (e) => { const v = e.target.closest('[data-ver]'); if (v) verDoc(docs[Number(v.dataset.ver)]); };
+}
+
+/** Fotos em tela cheia: setas/deslizar troca a foto, tocar alterna entre "caber na tela" e tamanho real (com rolagem). */
+export function verFotos(urls, inicio = 0) {
+  let i = inicio;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'visor';
+  dlg.innerHTML = `
+    <div class="visor__area"><img alt=""></div>
+    <button type="button" class="visor__x" data-x aria-label="Fechar">${icone('fechar')}</button>
+    ${urls.length > 1 ? `<button type="button" class="visor__seta visor__seta--esq" data-ant aria-label="Anterior">‹</button>
+    <button type="button" class="visor__seta visor__seta--dir" data-prox aria-label="Próxima">›</button>` : ''}
+    <span class="visor__conta"></span>`;
+  const area = dlg.querySelector('.visor__area'), img = dlg.querySelector('img'), conta = dlg.querySelector('.visor__conta');
+  const mostrar = () => {
+    area.classList.remove('visor__area--real');
+    img.src = urls[i];
+    conta.textContent = urls.length > 1 ? `${i + 1} de ${urls.length}` : '';
+  };
+  const ir = (d) => { if (urls.length > 1) { i = (i + d + urls.length) % urls.length; mostrar(); } };
+  dlg.querySelector('[data-x]').onclick = () => dlg.close();
+  dlg.querySelector('[data-ant]')?.addEventListener('click', () => ir(-1));
+  dlg.querySelector('[data-prox]')?.addEventListener('click', () => ir(1));
+  img.onclick = () => area.classList.toggle('visor__area--real');
+  dlg.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') ir(-1); if (e.key === 'ArrowRight') ir(1); });
+  let x0 = null;
+  area.addEventListener('touchstart', (e) => { x0 = e.touches.length === 1 && !area.classList.contains('visor__area--real') ? e.touches[0].clientX : null; }, { passive: true });
+  area.addEventListener('touchend', (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dx) > 50) ir(dx < 0 ? 1 : -1);
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  mostrar();
+  dlg.showModal();
 }

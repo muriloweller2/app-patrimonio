@@ -186,6 +186,7 @@ export async function mostrarBem(b, lido) {
       ${ret ? `<p class="selo ${diasAtraso(ret) ? 'selo--erro' : 'selo--ret'}">Fora do hospital${diasAtraso(ret) ? ` · atrasado ${diasAtraso(ret)} dia(s)` : ''}</p>` : ''}
       ${pelaAlt ? `<p class="aviso-campo">${icone('alerta')}<span>Você leu a plaqueta antiga (nº alternativo ${esc(b.patrimonioAlt)}).</span></p>` : ''}
       <dl>${linhas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      <p class="ficha__tit">Documentos</p>
       <ul class="docs" hidden></ul>
     </div>
     ${desinc(b)
