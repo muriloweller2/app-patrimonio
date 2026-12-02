@@ -165,7 +165,7 @@ export async function render(el) {
 }
 
 /** Ficha completa do bem, em janela. `lido` = nº lido pela câmera (destaca se foi o alternativo). */
-async function mostrarBem(b, lido) {
+export async function mostrarBem(b, lido) {
   const dadosAtuais = await lerDados();
   const pelaAlt = lido && chaveNum(b.patrimonioAlt) === lido && chaveNum(b.patrimonio) !== lido;
   const linhas = [
@@ -205,6 +205,7 @@ async function mostrarBem(b, lido) {
     { ...b, foto: juntar(b.foto, b.fotosBaixa), documentos: juntar(b.documentos, b.termo) });
   dlg.addEventListener('close', () => dlg.remove());
   dlg.showModal();
+  return dlg;
 }
 
 // ── Deslizar a linha: para a esquerda = Alterar / Transferir / Baixa; para a direita = Foto / Enviar / Histórico.

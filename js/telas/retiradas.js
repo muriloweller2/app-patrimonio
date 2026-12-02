@@ -23,7 +23,7 @@ function agrupar(linhas) {
 }
 
 /** Termo da retirada: o PDF guardado na fila (ainda não enviado) ou o link do Drive. */
-async function termoDe(codigo) {
+export async function termoDe(codigo) {
   const op = (await db.todos('fila')).find((o) => o.action === 'retirar' && o.codigo === codigo);
   const doc = op?.docs?.[0];
   if (doc) return { blob: new Blob([Uint8Array.from(atob(doc.base64), (c) => c.charCodeAt(0))], { type: 'application/pdf' }) };

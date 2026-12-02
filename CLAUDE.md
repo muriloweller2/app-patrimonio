@@ -261,3 +261,8 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   Menu "Proteger cabeçalhos e controles"; `migrarProtecao` (flag `MIGRACAO_PROTECAO`). Script não é afetado pela proteção só-aviso.
 - 2026-12-02 (Codigo.gs `2026-12-02`): proteção "só aviso" agora cobre **a aba inteira** (cabeçalho, rótulos e linhas de dados) em Bens/Inc/Alt/Des/Transf/Ret/Consulta/Por Setor,
   menos `celulasLivres`. Editar/apagar à mão pede confirmação; app e script gravam normalmente. `migrarProtecao` usa flag `MIGRACAO_PROTECAO2`.
+- 2026-12-02b (SW v45) — **versão de computador, parte 1** (etapa 8 começa): tela ≥1000px = menu lateral (`.abas` vira coluna; itens `so-pc`/`so-cel` em `ABAS` do app.js),
+  telas com `export const larga = true` usam largura total (`body.larga`). `js/tabela.js` = tabela genérica (ordenar por coluna com `chave`/`valor`, datas dd/mm/aaaa, mostrar +300, `exportarCSV` com ";" e BOM p/ Excel).
+  `#/tabela` (tabela-bens.js): busca + selects Setor/Grupo/Subgrupo/Situação/Status (ativos/fora/aguardando/desinc/todos), clique abre `mostrarBem` (agora exportado e devolve o dialog).
+  `#/retiradas-pc` (tabela-retiradas.js): vistas Fora/Atrasados/Retornados/Todas, Prazo calculado no app, botões Termo/Voltou por linha. Colunas `so-csv` só vão no Excel.
+  Celular não muda. Testado no Chrome headless (1400px e 400px). Próximo: visão por data e conferência do Wareline (precisa de ação nova no script).

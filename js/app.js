@@ -11,6 +11,8 @@ import * as desincorporar from './telas/desincorporar.js';
 import * as transferir from './telas/transferir.js';
 import * as retiradas from './telas/retiradas.js';
 import * as retirar from './telas/retirar.js';
+import * as tabelaBens from './telas/tabela-bens.js';
+import * as tabelaRetiradas from './telas/tabela-retiradas.js';
 
 const ROTAS = {
   '': inicio,
@@ -22,14 +24,22 @@ const ROTAS = {
   transferir,
   retiradas,
   retirar,
+  tabela: tabelaBens,
+  'retiradas-pc': tabelaRetiradas,
   cadastros,
   pendencias,
   ajustes,
 };
 
+// Celular: 4 abas embaixo. Computador (tela larga): menu lateral com mais itens.
+// [rota, ícone, nome, onde: 'cel' | 'pc' | (ambos)]
 const ABAS = [
   ['', 'inicio', 'Início'],
-  ['pesquisa', 'busca', 'Pesquisa'],
+  ['pesquisa', 'busca', 'Pesquisa', 'cel'],
+  ['tabela', 'lista', 'Bens', 'pc'],
+  ['retiradas-pc', 'retirada', 'Retiradas', 'pc'],
+  ['incorporar', 'mais', 'Incorporar', 'pc'],
+  ['pendencias', 'nuvem', 'Pendências', 'pc'],
   ['cadastros', 'camadas', 'Cadastros'],
   ['ajustes', 'ajustes', 'Ajustes'],
 ];
@@ -38,7 +48,8 @@ const tela = document.getElementById('tela');
 const nav = document.getElementById('abas');
 let rotaAtual = null;
 
-nav.innerHTML = ABAS.map(([rota, ico, nome]) => `<a href="#/${rota}" data-rota="${rota}">${icone(ico)}${nome}</a>`).join('');
+nav.innerHTML = ABAS.map(([rota, ico, nome, onde]) =>
+  `<a href="#/${rota}" data-rota="${rota}" class="${onde ? `so-${onde}` : ''}">${icone(ico)}${nome}</a>`).join('');
 
 function navegar() {
   const rota = location.hash.replace(/^#\/?/, '').split('?')[0];
@@ -49,6 +60,7 @@ function navegar() {
     if (a.dataset.rota === rota) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
+  document.body.classList.toggle('larga', !!t.larga);
   t.render(tela);
   window.scrollTo(0, 0);
   tela.focus({ preventScroll: true });
