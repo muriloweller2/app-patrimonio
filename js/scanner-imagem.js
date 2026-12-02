@@ -54,7 +54,7 @@ function otsu(g) {
  * Procura a folha (maior região clara) e devolve os 4 cantos [sup-esq, sup-dir, inf-dir, inf-esq] em pixels da imagem,
  * ou null se não achou com segurança. Use numa cópia pequena (~360 px) da foto.
  */
-export function detectarFolha(img) {
+export function detectarFolha(img, { inteira = false } = {}) {
   const { width: w, height: h } = img;
   const n = w * h;
   const g = desfocar(cinza(img), w, h);
@@ -71,11 +71,12 @@ export function detectarFolha(img) {
     let topo = 0, area = 0;
     pilha[topo++] = ini; visto[ini] = 1;
     // Cantos = pontos extremos de x+y e x−y
-    const r = { area: 0, sMin: Infinity, sMax: -Infinity, dMin: Infinity, dMax: -Infinity, tl: 0, br: 0, tr: 0, bl: 0 };
+    const r = { borda: 0, area: 0, sMin: Infinity, sMax: -Infinity, dMin: Infinity, dMax: -Infinity, tl: 0, br: 0, tr: 0, bl: 0 };
     while (topo) {
       const i = pilha[--topo];
       area++;
       const x = i % w, y = (i / w) | 0;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) r.borda++;
       const s = x + y, d = x - y;
       if (s < r.sMin) { r.sMin = s; r.tl = i; }
       if (s > r.sMax) { r.sMax = s; r.br = i; }
@@ -92,7 +93,14 @@ export function detectarFolha(img) {
   if (!melhor || melhor.area < n * 0.12 || melhor.area > n * 0.97) return null;
   const pt = (i) => ({ x: i % w, y: (i / w) | 0 });
   const cantos = [pt(melhor.tl), pt(melhor.tr), pt(melhor.br), pt(melhor.bl)];
-  return areaQuad(cantos) > n * 0.1 && convexo(cantos) ? cantos : null;
+  if (!(areaQuad(cantos) > n * 0.1 && convexo(cantos))) return null;
+  if (inteira) {
+    // Câmera ao vivo: a folha tem de estar inteira (sem encostar na borda, senão é a mesa vazando)
+    // e a região clara tem de preencher o quadrilátero (forma de folha, não um borrão qualquer)
+    if (melhor.borda > (w + h) * 0.04) return null;
+    if (melhor.area < areaQuad(cantos) * 0.72) return null;
+  }
+  return cantos;
 }
 
 export function areaQuad(q) {

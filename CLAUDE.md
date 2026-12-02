@@ -286,3 +286,8 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   marca-texto/texto pela área); 8 bolinhas (cantos + meio dos lados) mudam o tamanho, seta = 2 pontas, texto = bolinha de tamanho; arrastar move; nova forma já fica selecionada.
   Cor/espessura mudam a selecionada; "Apagar esta"; Desfazer por histórico (desfaz também mover/redimensionar). Zoom: pinça (move a página com 2 dedos) + botões − ⤢ +.
   Testado no Chrome headless com toque simulado (desenhar, puxar bolinha, mover, pinça, botões).
+- 2026-12-02i (SW v52): AUTO do scanner recortava errado (takePhoto chega depois e a pessoa já mexeu). Agora no disparo o **quadro do vídeo é congelado**
+  (video.pause + canvas) e a folha é achada nele (720 px); a foto cheia só é usada se `alinhar()` confirmar que mostra a mesma cena (correlação ≥ 0,8 de miniaturas
+  cinza, testando vídeo = miolo 4:3 ou esticado); senão usa o quadro congelado (toast avisa). Vibração/clique só depois da foto pronta; no AUTO não espera foco de novo.
+  `detectarFolha(img, {inteira:true})` ao vivo: rejeita região que encosta na borda (mesa vazando) e que não preenche ≥72% do quadrilátero → contorno verde só com a folha inteira.
+  Testado: detecção rígida em imagem sintética (Node). NÃO testado no celular nem o alinhamento foto×quadro.

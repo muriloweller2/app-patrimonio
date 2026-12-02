@@ -35,37 +35,84 @@ function escolherArquivo(capturar) {
  * Cantos vistos no vídeo (o contorno verde que a pessoa viu) levados para a foto.
  * A foto pode ter outro tamanho e mostrar um pouco mais que o vídeo (sensor 4:3 × vídeo 16:9 = vídeo é o miolo da foto).
  */
-function cantosDoVideo(vivo, W, H) {
-  if (!vivo || (vivo.vw > vivo.vh) !== (W > H)) return null; // foto deitada e vídeo em pé (ou o contrário): não dá para confiar
-  const k = Math.min(W / vivo.vw, H / vivo.vh);
-  const ox = (W - vivo.vw * k) / 2, oy = (H - vivo.vh * k) / 2;
-  return vivo.cantos.map((p) => ({ x: ox + p.x * k, y: oy + p.y * k }));
+/** Miniatura cinza de um pedaço da imagem (para comparar a foto com o quadro congelado). */
+function miniCinza(fonte, sx, sy, sw, sh, L = 96) {
+  const h = Math.max(8, Math.round(L * sh / sw));
+  const c = canvas(L, h);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(fonte, sx, sy, sw, sh, 0, 0, L, h);
+  const d = ctx.getImageData(0, 0, L, h).data;
+  const g = new Float32Array(L * h);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+  return g;
+}
+/** Correlação (−1 a 1): 1 = mesma imagem (aceita brilho/contraste diferentes). */
+function correlacao(a, b) {
+  const n = Math.min(a.length, b.length);
+  let ma = 0, mb = 0;
+  for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; }
+  ma /= n; mb /= n;
+  let ab = 0, aa = 0, bb = 0;
+  for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; ab += x * y; aa += x * x; bb += y * y; }
+  return aa && bb ? ab / Math.sqrt(aa * bb) : 0;
+}
+/**
+ * A foto cheia (takePhoto) chega um pouco depois do quadro congelado e pode ter outro enquadramento.
+ * Procura onde o quadro do vídeo cai dentro da foto; devolve o mapeamento só se a imagem bater
+ * (se a pessoa mexeu o celular nesse meio-tempo, não bate → usa o quadro congelado).
+ */
+function alinhar(foto, quadro) {
+  const W = foto.width, H = foto.height, vw = quadro.width, vh = quadro.height;
+  if ((vw > vh) !== (W > H)) return null;
+  const ref = miniCinza(quadro, 0, 0, vw, vh);
+  const k = Math.min(W / vw, H / vh);
+  const opcoes = [
+    { sx: k, sy: k, ox: (W - vw * k) / 2, oy: (H - vh * k) / 2 }, // vídeo = miolo da foto (sensor 4:3)
+    { sx: W / vw, sy: H / vh, ox: 0, oy: 0 },                     // mesmo campo, só esticado
+  ];
+  let melhor = null;
+  for (const m of opcoes) {
+    const v = correlacao(ref, miniCinza(foto, m.ox, m.oy, vw * m.sx, vh * m.sy));
+    if (!melhor || v > melhor.v) melhor = { ...m, v };
+  }
+  return melhor && melhor.v >= 0.8 ? melhor : null;
 }
 
+/**
+ * vivo = { quadro, cantos }: o quadro do vídeo congelado no instante do disparo e a folha achada nele
+ * (é o contorno verde que a pessoa viu). Ele manda no recorte; a foto cheia só é usada se mostrar a mesma cena.
+ */
 async function prepararFoto(origem, vivo) {
-  const bmp = await createImageBitmap(origem);
-  const k = Math.min(1, LADO_FOTO / Math.max(bmp.width, bmp.height));
-  const c = canvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  bmp.close?.();
-  const achados = acharCantos(c);
-  const doVideo = cantosDoVideo(vivo, c.width, c.height);
-  if (doVideo) {
-    // Vale o que a pessoa viu na tela; a detecção na foto só é usada se concordar com ele
+  let c = null;
+  if (origem) {
+    const bmp = await createImageBitmap(origem);
+    const k = Math.min(1, LADO_FOTO / Math.max(bmp.width, bmp.height));
+    c = canvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+  }
+  if (vivo?.cantos) {
+    const m = c && alinhar(c, vivo.quadro);
+    if (!m) return { foto: vivo.quadro, cantos: vivo.cantos, achou: true, doQuadro: !!c };
+    const doVideo = vivo.cantos.map((p) => ({ x: m.ox + p.x * m.sx, y: m.oy + p.y * m.sy }));
+    // Detecção na foto (mais resolução) só refina se concordar com o contorno visto
+    const achados = acharCantos(c, c.width, c.height, { lado: 720 });
     const lado = Math.max(c.width, c.height);
-    const perto = achados && achados.every((p, i) => Math.hypot(p.x - doVideo[i].x, p.y - doVideo[i].y) < lado * 0.04);
+    const perto = achados && achados.every((p, i) => Math.hypot(p.x - doVideo[i].x, p.y - doVideo[i].y) < lado * 0.03);
     return { foto: c, cantos: perto ? achados : doVideo, achou: true };
   }
+  if (!c) throw new Error('sem imagem');
+  const achados = acharCantos(c);
   return { foto: c, cantos: achados || cantosPadrao(c.width, c.height), achou: !!achados };
 }
 
 /** Procura a folha numa cópia pequena e devolve os cantos na escala da imagem original (ou null). */
-function acharCantos(fonte, largura = fonte.width, altura = fonte.height) {
-  const k = Math.min(1, LADO_DETECTAR / Math.max(largura, altura));
+function acharCantos(fonte, largura = fonte.width, altura = fonte.height, { lado = LADO_DETECTAR, inteira = false } = {}) {
+  const k = Math.min(1, lado / Math.max(largura, altura));
   const p = canvas(Math.max(1, Math.round(largura * k)), Math.max(1, Math.round(altura * k)));
   const ctx = p.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(fonte, 0, 0, p.width, p.height);
-  const q = detectarFolha(ctx.getImageData(0, 0, p.width, p.height));
+  const q = detectarFolha(ctx.getImageData(0, 0, p.width, p.height), { inteira });
   return q && q.map((pt) => ({ x: pt.x / k, y: pt.y / k }));
 }
 
@@ -156,7 +203,7 @@ export async function escanearDocumento() {
   const emFoco = () => nitidez.length >= 3 && nitidez.at(-1) >= Math.max(...nitidez) * 0.85;
   const relogio = stream && setInterval(() => {
     if (pausado || !video.videoWidth) return;
-    try { ultimo.cantos = acharCantos(video, video.videoWidth, video.videoHeight); } catch { ultimo.cantos = null; }
+    try { ultimo.cantos = acharCantos(video, video.videoWidth, video.videoHeight, { inteira: true }); } catch { ultimo.cantos = null; }
     try { nitidez.push(nitidezQuadro(video, aux)); if (nitidez.length > 8) nitidez.shift(); } catch { /* ignora */ }
     const lado = Math.max(video.videoWidth, video.videoHeight);
     const mexeu = !ultimo.cantos || !anterior || ultimo.cantos.some((p, i) => Math.hypot(p.x - anterior[i].x, p.y - anterior[i].y) > lado * 0.015);
@@ -223,11 +270,12 @@ export async function escanearDocumento() {
 
     // Foto → ajuste dos cantos → página pronta
     async function usar(origem, daCamera, automatico, vivo) {
-      if (!origem) return;
+      if (!origem && !vivo) return;
       pausado = true;
       try {
-        const { foto, cantos, achou } = await prepararFoto(origem, vivo);
-        if (daCamera && Math.max(foto.width, foto.height) < LADO_MINIMO) {
+        const { foto, cantos, achou, doQuadro } = await prepararFoto(origem, vivo);
+        if (doQuadro) toast('O celular mexeu enquanto fotografava: usei a imagem do instante em que você segurou.', 'aviso');
+        else if (daCamera && Math.max(foto.width, foto.height) < LADO_MINIMO) {
           toast('O celular entregou uma foto pequena por aqui. Para nota fiscal, use "Câmera do celular" (bem mais nítida).', 'aviso');
         }
         // Pelo automático com a folha achada: pula o ajuste dos cantos e já mostra a página pronta
@@ -246,22 +294,27 @@ export async function escanearDocumento() {
       const automatico = !e; // chamado pelo relógio (sem clique)
       tirando = tirandoAgora = true;
       const dica = $('[data-dica]');
-      dica.textContent = 'Focando… segure parado';
-      await esperarFoco();
-      // Guarda o contorno da folha que está na tela neste instante (é ele que vale para o recorte)
-      const vivo = ultimo.cantos && { cantos: ultimo.cantos.map((p) => ({ ...p })), vw: video.videoWidth, vh: video.videoHeight };
+      if (!automatico) { dica.textContent = 'Focando… segure parado'; await esperarFoco(); }
+      // Congela ESTE instante: o quadro da tela e a folha achada nele (é isso que vale para o recorte)
+      pausado = true;
+      const quadro = canvas(video.videoWidth, video.videoHeight);
+      quadro.getContext('2d').drawImage(video, 0, 0);
+      video.pause();
+      let cantosQ = null;
+      try { cantosQ = acharCantos(quadro, quadro.width, quadro.height, { lado: 720, inteira: true }); } catch { /* usa o da tela */ }
+      if (!cantosQ && ultimo.cantos) cantosQ = ultimo.cantos.map((p) => ({ ...p }));
+      if (cantosQ) { ultimo.cantos = cantosQ; desenharContorno(); }
+      dica.textContent = 'Fotografando… segure parado';
+      let origem = await fotoCheia(captura, { lado: 4096, flash: luz }).catch(() => null);
       dlg.classList.add('camera--clique');
       setTimeout(() => dlg.classList.remove('camera--clique'), 180);
       navigator.vibrate?.(40);
-      let origem = await fotoCheia(captura, { lado: 4096, flash: luz }).catch(() => null);
-      if (!origem) {
-        const c = canvas(video.videoWidth, video.videoHeight);
-        c.getContext('2d').drawImage(video, 0, 0);
-        origem = c;
-      }
+      video.play().catch(() => {});
       dica.textContent = 'Enquadre a folha inteira, de cima';
       tirando = tirandoAgora = false;
-      usar(origem, true, automatico, vivo);
+      pausado = false;
+      if (!origem && !cantosQ) origem = quadro;
+      usar(origem, true, automatico, cantosQ && { quadro, cantos: cantosQ });
     };
     $('[data-disparo]').onclick = disparar;
     $('[data-galeria]').onclick = async () => usar(await escolherArquivo());
