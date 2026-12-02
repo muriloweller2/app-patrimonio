@@ -282,3 +282,7 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
 - 2026-12-02g (SW v50): **Marcações não funcionavam**: `.editor__painel > div {display:grid}` empilhava todos os botões e o palco (canvas) ficava com altura 0 → nada para desenhar.
   Painel novo com `.marcas__linha` (flex com quebra). Testado no Chrome headless com toque simulado (CDP): marca-texto, círculo, seta e texto aparecem e "Pronto" devolve as marcas.
   Integração com a página do scanner (gravar no PDF) não testada no navegador.
+- 2026-12-02h (SW v51): marcações com **seleção e bolinhas** (como o recorte da foto): tocar numa marcação seleciona (retângulo/círculo pela borda, seta pela linha,
+  marca-texto/texto pela área); 8 bolinhas (cantos + meio dos lados) mudam o tamanho, seta = 2 pontas, texto = bolinha de tamanho; arrastar move; nova forma já fica selecionada.
+  Cor/espessura mudam a selecionada; "Apagar esta"; Desfazer por histórico (desfaz também mover/redimensionar). Zoom: pinça (move a página com 2 dedos) + botões − ⤢ +.
+  Testado no Chrome headless com toque simulado (desenhar, puxar bolinha, mover, pinça, botões).

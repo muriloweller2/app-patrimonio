@@ -798,3 +798,5 @@ dialog.visor::backdrop { background: #000; }
 .marcas__cor.ativo { outline: 3px solid var(--cor-destaque); outline-offset: 2px; }
 .marcas__sep { flex: none; width: 1px; height: 26px; background: var(--borda); margin: 0 2px; }
 .marcas__dica { flex: 1; min-width: 140px; text-align: left; font-size: 12px; }
+.marcas__zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
+.marcas__zoom button { width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgb(0 0 0 / 60%); color: #fff; font-size: 24px; line-height: 1; cursor: pointer; }
