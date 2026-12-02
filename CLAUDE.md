@@ -266,3 +266,9 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   `#/tabela` (tabela-bens.js): busca + selects Setor/Grupo/Subgrupo/Situação/Status (ativos/fora/aguardando/desinc/todos), clique abre `mostrarBem` (agora exportado e devolve o dialog).
   `#/retiradas-pc` (tabela-retiradas.js): vistas Fora/Atrasados/Retornados/Todas, Prazo calculado no app, botões Termo/Voltou por linha. Colunas `so-csv` só vão no Excel.
   Celular não muda. Testado no Chrome headless (1400px e 400px). Próximo: visão por data e conferência do Wareline (precisa de ação nova no script).
+- 2026-12-02c (SW v46, só app): ficha — foto cortada (grid encolhia a área; `grid-auto-rows: max-content`), tocar abre **visor em tela cheia** (`verFotos` em anexos.js: setas/deslizar/teclado, toque = tamanho real); seção **Documentos** sempre visível ("Nenhum documento anexado").
+- 2026-12-02d (SW v47, só app) — **scanner Etapa A** (amostra do usuário: DANFE borrada, página só 1511 px = foto pequena do navegador):
+  botão **"Câmera do celular"** no scanner (input capture), disparo espera o quadro em foco (`nitidezDe` = variância do Laplaciano, `esperarFoco`),
+  botão **AUTO** (folha parada ~1 s + em foco → fotografa; localStorage `scannerAuto`), vídeo 4K, `fotoCheia` de camera-util (4096 px), aviso se foto < 2000 px,
+  curva nova (branco ≥ 0,93, letra fina não some), modo **Texto forte**, página pequena ampliada até 1,6x, JPEG 0.88. Só sintaxe + realce testado em Node. **Aguardando teste real.**
+  Próximo (Etapa B, aprovada em ideia): marcações na página escaneada (texto, retângulo, círculo, seta, marca-texto; cor/espessura; desfazer; gravado no PDF).
