@@ -5,6 +5,7 @@ import { prepararFoto, links, pendentesDoBem, carregarArquivo, dataUrl, abrirPdf
 import { tirarFoto } from './camera-foto.js';
 import { editarFoto } from './editor-foto.js';
 import { escanearDocumento } from './scanner.js';
+import { editarDocumento } from './doc-editar.js';
 
 /** Textos mudam por tela (a desincorporação usa "Fotos da baixa" e "Termo de desincorporação"). */
 export const anexosHtml = ({ fotos = 'Fotos do bem', docs = 'Documentos', dicaDocs = 'nota fiscal, termo… opcional', botao = 'Escanear documento' } = {}) => `
@@ -57,6 +58,7 @@ export function ligarAnexos(el, { nomeDoc = 'Documento' } = {}) {
           ${d.previa ? `<img src="${d.previa}" alt="">` : `<span class="docs__ico">${icone('documento')}</span>`}
           <span><b>${nomeDoc} ${i + 1}</b><small>${d.remoto ? 'Na planilha (Drive)' : `${d.paginas} página(s) · ${kb(d.base64)} · aguardando envio`}</small></span>
         </button>
+        <button type="button" class="botao botao--sec botao--icone" data-editar-doc="${i}" aria-label="Editar documento ${i + 1}">${icone('editar')}</button>
         <button type="button" class="botao botao--sec botao--icone" data-tirar-doc="${i}" aria-label="Remover documento ${i + 1}">${icone('lixeira')}</button>
       </li>`).join('');
   }
@@ -102,7 +104,18 @@ export function ligarAnexos(el, { nomeDoc = 'Documento' } = {}) {
       toast(`Documento com ${d.paginas} página(s) adicionado ✓`, 'ok');
     } catch (err) { toast('Scanner: ' + err.message, 'erro'); }
   };
-  $('[data-docs]').addEventListener('click', (e) => {
+  $('[data-docs]').addEventListener('click', async (e) => {
+    const ed = e.target.closest('[data-editar-doc]');
+    if (ed) {
+      const i = Number(ed.dataset.editarDoc);
+      try {
+        const novo = await editarDocumento(docs[i]);
+        if (!novo) return;
+        docs[i] = novo; mudou = true; desenharDocs();
+        toast(`Documento ${i + 1} alterado (${novo.paginas} página(s)). Salve para enviar.`, 'ok');
+      } catch (err) { toast('Não consegui abrir o documento: ' + err.message, 'erro'); }
+      return;
+    }
     const t = e.target.closest('[data-tirar-doc]');
     if (t) {
       const i = Number(t.dataset.tirarDoc);

@@ -133,8 +133,9 @@ function nitidezQuadro(video, aux) {
   return nitidezDe(ctx.getImageData(Math.round(w * 0.2), Math.round(h * 0.2), Math.round(w * 0.6), Math.round(h * 0.6)));
 }
 
-export async function escanearDocumento() {
-  const paginas = []; // { jpeg, w, h, mini }
+/** opcoes.inicio = páginas que o documento já tem (numeração); opcoes.cru = devolve { lista } em vez do PDF. */
+export async function escanearDocumento({ inicio = 0, cru = false } = {}) {
+  const paginas = []; // { jpeg, w, h, mini, limpa?, marcas? }
   let stream = null, trilha = null, cap = {}, captura = null;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -239,7 +240,7 @@ export async function escanearDocumento() {
   btnLuz.onclick = async () => { luz = !luz; await ajustar(trilha, { torch: luz }); btnLuz.classList.toggle('ativo', luz); };
 
   function atualizar() {
-    $('[data-titulo]').textContent = `Escanear documento · página ${paginas.length + 1}`;
+    $('[data-titulo]').textContent = `Escanear documento · página ${inicio + paginas.length + 1}`;
     const tem = paginas.length > 0;
     $('[data-concluir]').hidden = !tem;
     $('[data-vago]').hidden = tem;
@@ -259,6 +260,7 @@ export async function escanearDocumento() {
 
     async function concluir() {
       if (!paginas.length) return terminar(null);
+      if (cru) return terminar({ lista: paginas });
       $('[data-dica]').textContent = 'Montando o PDF…';
       try {
         const pdf = await montarPdf(paginas);
@@ -279,7 +281,7 @@ export async function escanearDocumento() {
           toast('O celular entregou uma foto pequena por aqui. Para nota fiscal, use "Câmera do celular" (bem mais nítida).', 'aviso');
         }
         // Pelo automático com a folha achada: pula o ajuste dos cantos e já mostra a página pronta
-        const r = await editarPagina(foto, cantos, paginas.length + 1, automatico && achou);
+        const r = await editarPagina(foto, cantos, inicio + paginas.length + 1, automatico && achou);
         if (r?.pagina) paginas.push(r.pagina);
         atualizar();
         if (r?.acao === 'concluir') return concluir();
@@ -547,6 +549,7 @@ function editarPagina(foto, cantosIniciais, numero, direto = false) {
         const m = canvas(240, Math.round(resultado.height * k));
         m.getContext('2d').drawImage(resultado, 0, 0, m.width, m.height);
         pagina = { jpeg, w: resultado.width, h: resultado.height, mini: m.toDataURL('image/jpeg', 0.6) };
+        if (marcas.length && semMarcas) { pagina.limpa = await paraBlob(semMarcas); pagina.marcas = marcas; }
       }
       dlg.close(); dlg.remove();
       resolve(pagina ? { acao, pagina } : null);

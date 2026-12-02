@@ -291,3 +291,9 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   cinza, testando vídeo = miolo 4:3 ou esticado); senão usa o quadro congelado (toast avisa). Vibração/clique só depois da foto pronta; no AUTO não espera foco de novo.
   `detectarFolha(img, {inteira:true})` ao vivo: rejeita região que encosta na borda (mesa vazando) e que não preenche ≥72% do quadrilátero → contorno verde só com a folha inteira.
   Testado: detecção rígida em imagem sintética (Node). NÃO testado no celular nem o alinhamento foto×quadro.
+- 2026-12-02j (SW v53): **editar documento depois de escaneado/enviado** (Alterar → lápis no documento) — `js/doc-editar.js`: baixa o PDF (Drive via ação `foto`,
+  ou base64 pendente), `lerPdf()` (pdf.js) devolve as páginas; lista com Marcar / ↑ (subir) / apagar página + "Adicionar página (scanner)"
+  (`escanearDocumento({inicio, cru:true})` devolve `{lista}` de páginas). Salvar remonta o PDF e substitui o doc na lista (o antigo sai de `documentos`; o arquivo antigo fica no Drive).
+  `montarPdf` agora grava, em objetos que os leitores ignoram, a imagem sem marcas + JSON das marcações (`/Type /AppPatrimonio`) → marcas continuam editáveis.
+  PDFs antigos abrem (marcas já pintadas, só dá para marcar por cima). Sem mudança no Apps Script.
+  Testado: ida e volta do PDF no Node + pypdf strict; tela no Chrome headless (marcar página, subir, salvar, reler). Não testado no celular nem com PDF vindo do Drive.
