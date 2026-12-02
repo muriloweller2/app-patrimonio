@@ -6,6 +6,7 @@ import { toast } from './ui.js';
 import { montarPdf } from './pdf.js';
 import { detectarFolha, cantosPadrao, endireitar, realcar, convexo, nitidezDe } from './scanner-imagem.js';
 import { fotoCheia } from './camera-util.js';
+import { marcarPagina, desenharMarcas } from './marcacoes.js';
 
 const LADO_FOTO = 3600;   // foto usada para recortar (resolução quase cheia da câmera)
 const LADO_DETECTAR = 360; // cópia pequena para achar a folha
@@ -36,7 +37,8 @@ async function prepararFoto(origem) {
   const c = canvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close?.();
-  return { foto: c, cantos: acharCantos(c) || cantosPadrao(c.width, c.height) };
+  const achados = acharCantos(c);
+  return { foto: c, cantos: achados || cantosPadrao(c.width, c.height), achou: !!achados };
 }
 
 /** Procura a folha numa cópia pequena e devolve os cantos na escala da imagem original (ou null). */
@@ -122,16 +124,17 @@ export async function escanearDocumento() {
     ctx.beginPath();
     ultimo.cantos.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo']((ox + p.x * k) * dpr, (oy + p.y * k) * dpr));
     ctx.closePath();
-    ctx.fillStyle = 'rgb(43 179 154 / 22%)';
-    ctx.strokeStyle = '#2bb39a';
+    const firme = parada >= 2;
+    ctx.fillStyle = firme ? 'rgb(43 179 154 / 35%)' : 'rgb(255 255 255 / 15%)';
+    ctx.strokeStyle = firme ? '#2bb39a' : '#ffffff';
     ctx.lineWidth = 3 * dpr;
     ctx.fill(); ctx.stroke();
   }
   // Nitidez dos últimos quadros (fotografa só em foco) e folha parada (disparo automático)
   const aux = canvas(1, 1);
   const nitidez = [];
-  let parada = 0, anterior = null, disparar = null;
-  let auto = localStorage.getItem('scannerAuto') === '1';
+  let parada = 0, anterior = null, disparar = null, novaPagina = true, tirandoAgora = false;
+  let auto = localStorage.getItem('scannerAuto') !== '0'; // ligado por padrão
   const emFoco = () => nitidez.length >= 3 && nitidez.at(-1) >= Math.max(...nitidez) * 0.85;
   const relogio = stream && setInterval(() => {
     if (pausado || !video.videoWidth) return;
@@ -140,10 +143,16 @@ export async function escanearDocumento() {
     const lado = Math.max(video.videoWidth, video.videoHeight);
     const mexeu = !ultimo.cantos || !anterior || ultimo.cantos.some((p, i) => Math.hypot(p.x - anterior[i].x, p.y - anterior[i].y) > lado * 0.015);
     parada = mexeu ? 0 : parada + 1;
+    if (mexeu) novaPagina = true;
     anterior = ultimo.cantos;
     desenharContorno();
-    // Automático: folha achada, parada por ~1 s e em foco
-    if (auto && parada >= 3 && emFoco()) { parada = -6; disparar?.(); }
+    if (!auto || tirandoAgora) return;
+    // Automático: folha achada, parada por ~1 s e em foco → fotografa sozinho (depois espera trocar a folha)
+    const dica = $('[data-dica]');
+    if (!ultimo.cantos) dica.textContent = 'Procurando a folha… enquadre ela inteira, de cima';
+    else if (!novaPagina) dica.textContent = 'Página fotografada. Troque a folha para a próxima.';
+    else if (parada < 3 || !emFoco()) dica.textContent = 'Folha encontrada · segure parado…';
+    else { parada = 0; novaPagina = false; disparar?.(); }
   }, 350);
   /** Espera até ~1,2 s o quadro ficar nítido (foco acertar / mão parar). */
   const esperarFoco = async () => {
@@ -155,7 +164,8 @@ export async function escanearDocumento() {
     mostrarAuto();
     btnAuto.onclick = () => {
       auto = !auto; localStorage.setItem('scannerAuto', auto ? '1' : '0'); mostrarAuto();
-      toast(auto ? 'Automático: segure parado sobre a folha que ele fotografa sozinho.' : 'Automático desligado.');
+      toast(auto ? 'Automático: segure parado sobre a folha que ele fotografa e recorta sozinho.' : 'Automático desligado: use o botão de foto.');
+      if (!auto) $('[data-dica]').textContent = 'Enquadre a folha inteira, de cima';
     };
   }
 
@@ -194,15 +204,16 @@ export async function escanearDocumento() {
     }
 
     // Foto → ajuste dos cantos → página pronta
-    async function usar(origem, daCamera) {
+    async function usar(origem, daCamera, automatico) {
       if (!origem) return;
       pausado = true;
       try {
-        const { foto, cantos } = await prepararFoto(origem);
+        const { foto, cantos, achou } = await prepararFoto(origem);
         if (daCamera && Math.max(foto.width, foto.height) < LADO_MINIMO) {
           toast('O celular entregou uma foto pequena por aqui. Para nota fiscal, use "Câmera do celular" (bem mais nítida).', 'aviso');
         }
-        const r = await editarPagina(foto, cantos, paginas.length + 1);
+        // Pelo automático com a folha achada: pula o ajuste dos cantos e já mostra a página pronta
+        const r = await editarPagina(foto, cantos, paginas.length + 1, automatico && achou);
         if (r?.pagina) paginas.push(r.pagina);
         atualizar();
         if (r?.acao === 'concluir') return concluir();
@@ -212,9 +223,10 @@ export async function escanearDocumento() {
     }
 
     let tirando = false;
-    disparar = async () => {
+    disparar = async (e) => {
       if (tirando || pausado) return;
-      tirando = true;
+      const automatico = !e; // chamado pelo relógio (sem clique)
+      tirando = tirandoAgora = true;
       const dica = $('[data-dica]');
       dica.textContent = 'Focando… segure parado';
       await esperarFoco();
@@ -228,8 +240,8 @@ export async function escanearDocumento() {
         origem = c;
       }
       dica.textContent = 'Enquadre a folha inteira, de cima';
-      tirando = false;
-      usar(origem, true);
+      tirando = tirandoAgora = false;
+      usar(origem, true, automatico);
     };
     $('[data-disparo]').onclick = disparar;
     $('[data-galeria]').onclick = async () => usar(await escolherArquivo());
@@ -251,7 +263,7 @@ export async function escanearDocumento() {
  * Tela de uma página: 1) arrastar os cantos  2) ver o resultado (realce, girar).
  * Resolve com { acao: 'outra'|'concluir', pagina } ou null (refazer/cancelar).
  */
-function editarPagina(foto, cantosIniciais, numero) {
+function editarPagina(foto, cantosIniciais, numero, direto = false) {
   return new Promise((resolve) => {
     let cantos = cantosIniciais.map((p) => ({ ...p }));
     let etapa = 'cantos';
@@ -259,6 +271,7 @@ function editarPagina(foto, cantosIniciais, numero) {
     let giro = 0; // quartos de volta
     let reta = null; // ImageData endireitada (antes do realce)
     let resultado = null; // canvas final
+    let marcas = []; // marcações (texto, retângulo…) em coordenadas do resultado
 
     const dlg = document.createElement('dialog');
     dlg.className = 'editor scanner-editor';
@@ -279,7 +292,8 @@ function editarPagina(foto, cantosIniciais, numero) {
         </div>
         <div data-painel="resultado" hidden>
           <div class="filtros">${MODOS.map(([id, nome]) => `<button type="button" class="chip ${id === modo ? 'chip--ativo' : ''}" data-modo="${id}">${nome}</button>`).join('')}</div>
-          <div class="linha-botoes">
+          <div class="linha-botoes linha-botoes--3">
+            <button type="button" class="botao botao--sec" data-marcar>${icone('editar')} Marcar</button>
             <button type="button" class="botao botao--sec" data-girar>${icone('girar')} Girar</button>
             <button type="button" class="botao botao--sec" data-cantos>${icone('recortar')} Cantos</button>
           </div>
@@ -395,7 +409,21 @@ function editarPagina(foto, cantosIniciais, numero) {
       c.translate(resultado.width / 2, resultado.height / 2);
       c.rotate(giro * Math.PI / 2);
       c.drawImage(base, -base.width / 2, -base.height / 2);
+      semMarcas = null;
+      if (marcas.length) {
+        semMarcas = canvas(resultado.width, resultado.height);
+        semMarcas.getContext('2d').drawImage(resultado, 0, 0);
+        desenharMarcas(c0(), marcas);
+      }
     }
+    let semMarcas = null; // página sem as marcações (base para editar as marcas)
+    const c0 = () => { const c = resultado.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); return c; };
+    /** Girar/mudar os cantos muda o tamanho da página: as marcações não servem mais. */
+    const podeMudar = () => {
+      if (!marcas.length) return true;
+      if (!confirm('Isso apaga as marcações desta página. Continuar?')) return false;
+      marcas = []; return true;
+    };
     async function ocupado(fn) {
       dlg.classList.add('ocupado');
       await new Promise((r) => setTimeout(r, 30)); // deixa a tela mostrar "processando"
@@ -425,8 +453,15 @@ function editarPagina(foto, cantosIniciais, numero) {
       dlg.querySelectorAll('[data-modo]').forEach((x) => x.classList.toggle('chip--ativo', x === b));
       await ocupado(aplicarModo); desenhar();
     }));
-    $('[data-girar]').onclick = async () => { giro = (giro + 1) % 4; await ocupado(aplicarModo); desenhar(); };
-    $('[data-cantos]').onclick = () => irPara('cantos');
+    $('[data-girar]').onclick = async () => { if (!podeMudar()) return; giro = (giro + 1) % 4; await ocupado(aplicarModo); desenhar(); };
+    $('[data-cantos]').onclick = () => { if (podeMudar()) irPara('cantos'); };
+    $('[data-marcar]').onclick = async () => {
+      const limpa = semMarcas || resultado;
+      const novas = await marcarPagina(limpa, marcas);
+      if (!novas) return;
+      marcas = novas;
+      await ocupado(aplicarModo); desenhar();
+    };
 
     let fim = false;
     async function terminar(acao) {
@@ -450,6 +485,7 @@ function editarPagina(foto, cantosIniciais, numero) {
     window.addEventListener('resize', desenhar);
     dlg.addEventListener('close', () => window.removeEventListener('resize', desenhar));
     dlg.showModal();
-    requestAnimationFrame(desenhar);
+    if (direto) ocupado(processar).then(() => irPara('resultado'));
+    else requestAnimationFrame(desenhar);
   });
 }

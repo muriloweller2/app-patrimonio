@@ -272,3 +272,8 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   botão **AUTO** (folha parada ~1 s + em foco → fotografa; localStorage `scannerAuto`), vídeo 4K, `fotoCheia` de camera-util (4096 px), aviso se foto < 2000 px,
   curva nova (branco ≥ 0,93, letra fina não some), modo **Texto forte**, página pequena ampliada até 1,6x, JPEG 0.88. Só sintaxe + realce testado em Node. **Aguardando teste real.**
   Próximo (Etapa B, aprovada em ideia): marcações na página escaneada (texto, retângulo, círculo, seta, marca-texto; cor/espessura; desfazer; gravado no PDF).
+- 2026-12-02e (SW v48, só app) — usuário aprovou Etapa A (PDFs bem melhores). **AUTO ligado por padrão**: contorno branco = procurando, verde = firme;
+  folha parada ~1 s + em foco → fotografa sozinho e, se achou a folha na foto, **pula o ajuste dos cantos** (`editarPagina(..., direto)`); depois espera a folha mudar (`novaPagina`).
+  **Etapa B — marcações** (`js/marcacoes.js`, botão **Marcar** no resultado): marca-texto (multiply, faixa de 1 linha se arrastar reto), retângulo, círculo, seta, texto
+  (toque cria, arrastar move, toque edita), 5 cores (marca-texto e linhas lembram cores separadas), Fina/Média/Grossa, desfazer, limpar, pinça = zoom.
+  Marcas em coordenadas do resultado, regravadas após trocar modo (`semMarcas`); girar/cantos apagam as marcas (com confirmação). Só sintaxe verificada. **Aguardando teste real.**

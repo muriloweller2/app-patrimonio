@@ -167,6 +167,8 @@ h2 { font-size: 22px; margin: 4px 0 4px; }
 .botao--icone { padding: 0 14px; }
 .botao--bloco { width: 100%; }
 .linha-botoes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.linha-botoes--3 { grid-template-columns: 1fr 1fr 1fr; }
+.linha-botoes--3 .botao { padding: 0 8px; }
 
 .resultado { margin-top: 14px; padding: 12px 14px; border-radius: var(--raio-p); font-size: 15px; }
 .resultado.ok { background: color-mix(in srgb, var(--cor-incorporar) 14%, var(--superficie)); }
@@ -786,3 +788,7 @@ dialog.visor::backdrop { background: #000; }
 .visor__seta--esq { left: 8px; } .visor__seta--dir { right: 8px; }
 .visor__conta { position: fixed; bottom: calc(14px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); padding: 2px 12px; border-radius: 99px; background: rgb(0 0 0 / 55%); font-size: 13px; }
 .visor__conta:empty { display: none; }
+
+/* ── Marcações na página escaneada ── */
+.marcacoes .editor__painel .chip:disabled { opacity: .4; }
+.marcacoes .editor__cores button { width: 36px; height: 36px; }
