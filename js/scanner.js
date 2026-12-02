@@ -4,22 +4,25 @@
 import { icone } from './icones.js';
 import { toast } from './ui.js';
 import { montarPdf } from './pdf.js';
-import { detectarFolha, cantosPadrao, endireitar, realcar, convexo } from './scanner-imagem.js';
+import { detectarFolha, cantosPadrao, endireitar, realcar, convexo, nitidezDe } from './scanner-imagem.js';
+import { fotoCheia } from './camera-util.js';
 
 const LADO_FOTO = 3600;   // foto usada para recortar (resolução quase cheia da câmera)
 const LADO_DETECTAR = 360; // cópia pequena para achar a folha
 const LADO_PAGINA = 2480; // página final (≈300 dpi numa A4, igual aos apps de scanner)
-const QUALIDADE = 0.8;
-const MODOS = [['documento', 'Documento'], ['cinza', 'Cinza'], ['original', 'Original']];
+const QUALIDADE = 0.88;
+const MODOS = [['documento', 'Documento'], ['texto', 'Texto forte'], ['cinza', 'Cinza'], ['original', 'Original']];
+const LADO_MINIMO = 2000; // abaixo disso a foto veio pequena (quadro do vídeo) → sugere a câmera do celular
 
 const ajustar = (trilha, c) => trilha.applyConstraints({ advanced: [c] }).catch(() => {});
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 
-function escolherArquivo() {
+function escolherArquivo(capturar) {
   return new Promise((resolve) => {
     const inp = document.createElement('input');
     inp.type = 'file';
     inp.accept = 'image/*';
+    if (capturar) inp.capture = 'environment';
     inp.onchange = () => resolve(inp.files[0] || null);
     inp.addEventListener('cancel', () => resolve(null));
     inp.click();
@@ -54,22 +57,13 @@ const paraBase64 = (blob) => new Promise((ok, falha) => {
   r.readAsDataURL(blob);
 });
 
-/**
- * Foto na resolução máxima do sensor (bem melhor que o quadro do vídeo).
- * Antes pedia fillLightMode 'off', que muitos celulares recusam → caía no quadro do vídeo (borrado).
- */
-async function fotoCheia(captura) {
-  if (!captura) return null;
-  const opcoes = {};
-  try {
-    const pc = await captura.getPhotoCapabilities();
-    if (pc.imageWidth?.max) opcoes.imageWidth = pc.imageWidth.max;
-    if (pc.imageHeight?.max) opcoes.imageHeight = pc.imageHeight.max;
-  } catch { /* sem informações: usa o padrão */ }
-  for (const o of [opcoes, undefined]) {
-    try { return await captura.takePhoto(o); } catch { /* tenta sem opções */ }
-  }
-  return null;
+/** Nitidez do centro do quadro do vídeo (cópia pequena): número maior = mais em foco. */
+function nitidezQuadro(video, aux) {
+  const w = 320, h = Math.max(1, Math.round(320 * video.videoHeight / video.videoWidth));
+  aux.width = w; aux.height = h;
+  const ctx = aux.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(video, 0, 0, w, h);
+  return nitidezDe(ctx.getImageData(Math.round(w * 0.2), Math.round(h * 0.2), Math.round(w * 0.6), Math.round(h * 0.6)));
 }
 
 export async function escanearDocumento() {
@@ -77,7 +71,7 @@ export async function escanearDocumento() {
   let stream = null, trilha = null, cap = {}, captura = null;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false,
     });
     trilha = stream.getVideoTracks()[0];
     cap = trilha.getCapabilities?.() || {};
@@ -95,6 +89,8 @@ export async function escanearDocumento() {
       <strong data-titulo></strong>
       <button type="button" class="leitor__btn" data-luz ${cap.torch ? '' : 'hidden'} aria-label="Flash">${icone('luz')}</button>
     </div>
+    <button type="button" class="camera__nativa" data-nativa>${icone('camera')} Câmera do celular <small>mais nítida</small></button>
+    ${stream ? '<button type="button" class="scanner__auto" data-auto aria-pressed="false">AUTO</button>' : ''}
     <p class="camera__dica" data-dica>${stream ? 'Enquadre a folha inteira, de cima' : 'Câmera ao vivo indisponível: use o botão da galeria'}</p>
     <div class="leitor__base">
       <button type="button" class="leitor__btn" data-galeria aria-label="Escolher da galeria">${icone('imagem')}</button>
@@ -131,11 +127,37 @@ export async function escanearDocumento() {
     ctx.lineWidth = 3 * dpr;
     ctx.fill(); ctx.stroke();
   }
+  // Nitidez dos últimos quadros (fotografa só em foco) e folha parada (disparo automático)
+  const aux = canvas(1, 1);
+  const nitidez = [];
+  let parada = 0, anterior = null, disparar = null;
+  let auto = localStorage.getItem('scannerAuto') === '1';
+  const emFoco = () => nitidez.length >= 3 && nitidez.at(-1) >= Math.max(...nitidez) * 0.85;
   const relogio = stream && setInterval(() => {
     if (pausado || !video.videoWidth) return;
     try { ultimo.cantos = acharCantos(video, video.videoWidth, video.videoHeight); } catch { ultimo.cantos = null; }
+    try { nitidez.push(nitidezQuadro(video, aux)); if (nitidez.length > 8) nitidez.shift(); } catch { /* ignora */ }
+    const lado = Math.max(video.videoWidth, video.videoHeight);
+    const mexeu = !ultimo.cantos || !anterior || ultimo.cantos.some((p, i) => Math.hypot(p.x - anterior[i].x, p.y - anterior[i].y) > lado * 0.015);
+    parada = mexeu ? 0 : parada + 1;
+    anterior = ultimo.cantos;
     desenharContorno();
-  }, 400);
+    // Automático: folha achada, parada por ~1 s e em foco
+    if (auto && parada >= 3 && emFoco()) { parada = -6; disparar?.(); }
+  }, 350);
+  /** Espera até ~1,2 s o quadro ficar nítido (foco acertar / mão parar). */
+  const esperarFoco = async () => {
+    for (let t = 0; t < 8 && !emFoco(); t++) await new Promise((r) => setTimeout(r, 150));
+  };
+  const btnAuto = $('[data-auto]');
+  const mostrarAuto = () => { btnAuto.classList.toggle('ativo', auto); btnAuto.setAttribute('aria-pressed', auto); };
+  if (btnAuto) {
+    mostrarAuto();
+    btnAuto.onclick = () => {
+      auto = !auto; localStorage.setItem('scannerAuto', auto ? '1' : '0'); mostrarAuto();
+      toast(auto ? 'Automático: segure parado sobre a folha que ele fotografa sozinho.' : 'Automático desligado.');
+    };
+  }
 
   const btnLuz = $('[data-luz]');
   let luz = false;
@@ -172,11 +194,14 @@ export async function escanearDocumento() {
     }
 
     // Foto → ajuste dos cantos → página pronta
-    async function usar(origem) {
+    async function usar(origem, daCamera) {
       if (!origem) return;
       pausado = true;
       try {
         const { foto, cantos } = await prepararFoto(origem);
+        if (daCamera && Math.max(foto.width, foto.height) < LADO_MINIMO) {
+          toast('O celular entregou uma foto pequena por aqui. Para nota fiscal, use "Câmera do celular" (bem mais nítida).', 'aviso');
+        }
         const r = await editarPagina(foto, cantos, paginas.length + 1);
         if (r?.pagina) paginas.push(r.pagina);
         atualizar();
@@ -186,20 +211,29 @@ export async function escanearDocumento() {
       } finally { pausado = false; }
     }
 
-    $('[data-disparo]').onclick = async () => {
+    let tirando = false;
+    disparar = async () => {
+      if (tirando || pausado) return;
+      tirando = true;
+      const dica = $('[data-dica]');
+      dica.textContent = 'Focando… segure parado';
+      await esperarFoco();
       dlg.classList.add('camera--clique');
       setTimeout(() => dlg.classList.remove('camera--clique'), 180);
       navigator.vibrate?.(40);
-      let origem = null;
-      origem = await fotoCheia(captura);
+      let origem = await fotoCheia(captura, { lado: 4096, flash: luz }).catch(() => null);
       if (!origem) {
         const c = canvas(video.videoWidth, video.videoHeight);
         c.getContext('2d').drawImage(video, 0, 0);
         origem = c;
       }
-      usar(origem);
+      dica.textContent = 'Enquadre a folha inteira, de cima';
+      tirando = false;
+      usar(origem, true);
     };
+    $('[data-disparo]').onclick = disparar;
     $('[data-galeria]').onclick = async () => usar(await escolherArquivo());
+    $('[data-nativa]').onclick = async () => { pausado = true; const f = await escolherArquivo(true); pausado = false; usar(f); };
     $('[data-concluir]').onclick = concluir;
     const sair = () => {
       if (paginas.length && !confirm(`Descartar as ${paginas.length} página(s) escaneadas?`)) return;

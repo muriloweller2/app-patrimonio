@@ -522,6 +522,12 @@ dialog.editor:not([open]) { display: none; }
 .scanner__pronto b { position: absolute; top: 4px; right: 4px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 99px; background: var(--cor-incorporar); font-size: 13px; display: grid; place-items: center; }
 .scanner__pronto span { position: relative; width: 100%; padding: 3px 0; font-size: 12px; font-weight: 700; background: var(--cor-incorporar); }
 .scanner__vago { width: 74px; }
+.scanner__auto {
+  position: absolute; right: 16px; top: calc(76px + env(safe-area-inset-top)); padding: 8px 12px; border: 2px solid rgba(255,255,255,.6);
+  border-radius: 999px; background: rgba(0,0,0,.55); color: #fff; font: inherit; font-size: 13px; font-weight: 800; letter-spacing: .04em;
+}
+.scanner__auto.ativo { background: #2bb39a; border-color: #2bb39a; }
+.scanner .camera__nativa { left: 16px; transform: none; }
 .scanner__vago[hidden] { display: none; }
 .scanner-editor.ocupado .editor__palco::after {
   content: 'Processando…'; position: absolute; inset: 0; display: grid; place-items: center;

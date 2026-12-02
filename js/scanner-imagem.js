@@ -141,7 +141,8 @@ export function endireitar(src, cantos, ladoMax = 1800, criar = (w, h) => new Im
   const [tl, tr, br, bl] = cantos;
   const W0 = Math.max(dist(tl, tr), dist(bl, br));
   const H0 = Math.max(dist(tl, bl), dist(tr, br));
-  const k = Math.min(1, ladoMax / Math.max(W0, H0));
+  // Foto pequena é ampliada (até 1,6x) para a letra sair com borda lisa depois do realce
+  const k = Math.min(1.6, ladoMax / Math.max(W0, H0));
   const W = Math.max(1, Math.round(W0 * k)), H = Math.max(1, Math.round(H0 * k));
   const out = criar(W, H);
   const { a, b, c, d, e, f, g, h } = projecao(cantos);
@@ -252,21 +253,42 @@ function nitidez({ width: w, height: h, data }, forca = 1.2, raio = 2) {
   return out;
 }
 
-// Curva de realce (entrada = pixel ÷ cor do papel): papel (≥ 0,88) vira branco; tinta escurece bastante
-const CURVA = new Uint8ClampedArray(1025);
-for (let i = 0; i <= 1024; i++) {
-  const t = Math.min(1, Math.max(0, (i / 1024 - 0.22) / (0.88 - 0.22)));
-  CURVA[i] = Math.round(255 * t ** 1.7);
+// Curvas de realce (entrada = pixel ÷ cor do papel). Antes o papel começava em 0,88 e a letra fina/clara
+// (comum em nota fiscal) sumia no branco; agora só ≥ 0,93 vira branco e o meio-tom escurece mais.
+const fazerCurva = (preto, branco, gama) => {
+  const c = new Uint8ClampedArray(1025);
+  for (let i = 0; i <= 1024; i++) {
+    const t = Math.min(1, Math.max(0, (i / 1024 - preto) / (branco - preto)));
+    c[i] = Math.round(255 * t ** gama);
+  }
+  return c;
+};
+const CURVA = fazerCurva(0.25, 0.93, 2.0);
+const CURVA_FORTE = fazerCurva(0.4, 0.88, 2.3); // "Texto forte": letra preta, para nota fiscal apagada
+
+/** Nitidez de uma imagem (variância do Laplaciano em cinza): maior = mais em foco. */
+export function nitidezDe({ width: w, height: h, data }) {
+  const g = new Float32Array(w * h);
+  for (let i = 0, p = 0; i < g.length; i++, p += 4) g[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+  let s = 0, s2 = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+      s += l; s2 += l * l; n++;
+    }
+  }
+  return n ? s2 / n - (s / n) ** 2 : 0;
 }
 
-/** modo: 'documento' (cores, fundo branco), 'cinza' (tons de cinza, fundo branco) ou 'original'. Devolve um ImageData novo. */
+/** modo: 'documento' (cores, fundo branco), 'texto' (cinza bem contrastado), 'cinza' (tons de cinza, fundo branco) ou 'original'. Devolve um ImageData novo. */
 export function realcar(img, modo, criar = (w, h) => new ImageData(w, h)) {
   const { width: w, height: h } = img;
   const out = criar(w, h);
   const o = out.data;
   if (modo === 'original') { o.set(img.data); return out; }
   const { grade, gw, gh, B } = fundo(img);
-  const data = nitidez(img);
+  const data = nitidez(img, 1.4);
   const papel = new Float32Array(w * 3); // cor do papel na linha atual
   for (let y = 0; y < h; y++) {
     const gy = Math.min(gh - 1, Math.max(0, (y + 0.5) / B - 0.5));
@@ -283,11 +305,11 @@ export function realcar(img, modo, criar = (w, h) => new ImageData(w, h)) {
     }
     for (let x = 0, p = y * w * 4; x < w; x++, p += 4) {
       const q = x * 3;
-      if (modo === 'cinza') {
+      if (modo === 'cinza' || modo === 'texto') {
         const r = 0.299 * data[p] * papel[q] + 0.587 * data[p + 1] * papel[q + 1] + 0.114 * data[p + 2] * papel[q + 2];
-        o[p] = o[p + 1] = o[p + 2] = CURVA[r > 1024 ? 1024 : r | 0];
+        o[p] = o[p + 1] = o[p + 2] = (modo === 'texto' ? CURVA_FORTE : CURVA)[r > 1024 ? 1024 : r < 0 ? 0 : r | 0];
       } else {
-        for (let ch = 0; ch < 3; ch++) { const r = data[p + ch] * papel[q + ch]; o[p + ch] = CURVA[r > 1024 ? 1024 : r | 0]; }
+        for (let ch = 0; ch < 3; ch++) { const r = data[p + ch] * papel[q + ch]; o[p + ch] = CURVA[r > 1024 ? 1024 : r < 0 ? 0 : r | 0]; }
       }
       o[p + 3] = 255;
     }
