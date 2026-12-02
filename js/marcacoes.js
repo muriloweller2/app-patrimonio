@@ -97,13 +97,15 @@ export function marcarPagina(base, marcasIniciais = []) {
         <button type="button" class="botao" data-pronto>${icone('ok')} Pronto</button>
       </div>
       <div class="editor__palco"><canvas></canvas></div>
-      <div class="editor__painel">
-        <div class="filtros">${FERRAMENTAS.map(([id, n]) => `<button type="button" class="chip" data-ferr="${id}">${n}</button>`).join('')}</div>
-        <div class="editor__cores">${CORES.map((c) => `<button type="button" data-cor="${c}" style="--c:${c}" aria-label="Cor"></button>`).join('')}</div>
-        <div class="filtros">${ESPESSURAS.map(([id, n]) => `<button type="button" class="chip" data-esp="${id}">${n}</button>`).join('')}
+      <div class="editor__painel marcas__painel">
+        <div class="marcas__linha">${FERRAMENTAS.map(([id, n]) => `<button type="button" class="chip" data-ferr="${id}">${n}</button>`).join('')}</div>
+        <div class="marcas__linha">${CORES.map((c) => `<button type="button" class="marcas__cor" data-cor="${c}" style="--c:${c}" aria-label="Cor"></button>`).join('')}
+          <span class="marcas__sep"></span>
+          ${ESPESSURAS.map(([id, n]) => `<button type="button" class="chip" data-esp="${id}">${n}</button>`).join('')}</div>
+        <div class="marcas__linha">
           <button type="button" class="chip" data-desfazer>↶ Desfazer</button>
-          <button type="button" class="chip" data-limpar>${icone('lixeira')} Limpar</button></div>
-        <p class="editor__dica" data-dica></p>
+          <button type="button" class="chip" data-limpar>${icone('lixeira')} Limpar</button>
+          <p class="editor__dica marcas__dica" data-dica></p></div>
       </div>`;
     document.body.append(dlg);
     const $ = (s) => dlg.querySelector(s);

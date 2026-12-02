@@ -790,5 +790,11 @@ dialog.visor::backdrop { background: #000; }
 .visor__conta:empty { display: none; }
 
 /* ── Marcações na página escaneada ── */
-.marcacoes .editor__painel .chip:disabled { opacity: .4; }
-.marcacoes .editor__cores button { width: 36px; height: 36px; }
+.editor__painel > .marcas__linha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.marcas__painel { gap: 10px; }
+.marcas__linha .chip { flex: none; margin: 0; min-height: 36px; padding: 0 11px; font-size: 14px; }
+.marcas__linha .chip:disabled { opacity: .4; }
+.marcas__cor { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--c); border: 2px solid var(--borda); cursor: pointer; }
+.marcas__cor.ativo { outline: 3px solid var(--cor-destaque); outline-offset: 2px; }
+.marcas__sep { flex: none; width: 1px; height: 26px; background: var(--borda); margin: 0 2px; }
+.marcas__dica { flex: 1; min-width: 140px; text-align: left; font-size: 12px; }
