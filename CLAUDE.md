@@ -259,3 +259,5 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   `garantirCaixaRetornados` recria sozinha (chamada em aplicarBusca da aba Retiradas). **Proteção "só aviso"** (`protegerControles`, descrição `PROTECAO`):
   linha 1 de Bens/Inc/Alt/Des/Transf/Ret + linha 2 menos as células livres (`celulasLivres`: B2/D2, busca, caixinha) + abas Consulta/Por Setor inteiras menos B1.
   Menu "Proteger cabeçalhos e controles"; `migrarProtecao` (flag `MIGRACAO_PROTECAO`). Script não é afetado pela proteção só-aviso.
+- 2026-12-02 (Codigo.gs `2026-12-02`): proteção "só aviso" agora cobre **a aba inteira** (cabeçalho, rótulos e linhas de dados) em Bens/Inc/Alt/Des/Transf/Ret/Consulta/Por Setor,
+  menos `celulasLivres`. Editar/apagar à mão pede confirmação; app e script gravam normalmente. `migrarProtecao` usa flag `MIGRACAO_PROTECAO2`.

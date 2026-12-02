@@ -1,4 +1,4 @@
-const VERSAO_SCRIPT = '2026-12-01h';
+const VERSAO_SCRIPT = '2026-12-02';
 /**
  * App Patrimônio — backend (Google Apps Script vinculado à planilha)
  *
@@ -571,25 +571,10 @@ function protegerControles(ss) {
     if (!sh) return;
     sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(p => { if (p.getDescription() === PROTECAO) p.remove(); });
     sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(p => { if (p.getDescription() === PROTECAO) p.remove(); });
-    const livres = celulasLivres(nome);
-    const geradas = nome === ABAS.CONSULTA || nome === ABAS.SETOR;
-    if (geradas) {
-      // Aba inteira é preenchida pelo script: protege tudo, menos a célula de escolha (B1)
-      const p = sh.protect().setDescription(PROTECAO).setWarningOnly(true);
-      p.setUnprotectedRanges(livres.map(a => sh.getRange(a)));
-      return;
-    }
-    const L = sh.getMaxColumns();
-    const proteger = (r) => r.protect().setDescription(PROTECAO).setWarningOnly(true);
-    proteger(sh.getRange(1, 1, 1, L)); // cabeçalho
-    if (!['Buscar:', 'Ordenar por:'].includes(sh.getRange('A2').getDisplayValue())) return;
-    // Linha 2: protege por trechos, pulando as células livres
-    const livresCol = livres.map(a => sh.getRange(a).getColumn()).sort((a, b) => a - b);
-    let ini = 1;
-    livresCol.concat([L + 1]).forEach(c => {
-      if (c > ini) proteger(sh.getRange(2, ini, 1, c - ini));
-      ini = c + 1;
-    });
+    // Aba inteira com confirmação (cabeçalho, rótulos e dados), menos as células de busca/escolha.
+    // Só aviso: o dono continua podendo editar (o Sheets pergunta antes) e o script grava normalmente.
+    const p = sh.protect().setDescription(PROTECAO).setWarningOnly(true);
+    p.setUnprotectedRanges(celulasLivres(nome).map(a => sh.getRange(a)));
   });
 }
 
@@ -598,17 +583,17 @@ function protegerControlesMenu() {
   const sh = ss.getSheetByName(ABAS.RET);
   if (sh) garantirCaixaRetornados(sh);
   protegerControles(ss);
-  SpreadsheetApp.getUi().alert('Pronto: cabeçalhos, rótulos e as abas Consulta/Por Setor estão protegidos. ' +
-    'Se mexer neles, o Sheets pede confirmação. As caixas de busca e a caixinha "Mostrar retornados" continuam livres.');
+  SpreadsheetApp.getUi().alert('Pronto: as abas estão protegidas (cabeçalhos e dados). ' +
+    'Se editar ou apagar algo, o Sheets pede confirmação. As caixas de busca e a caixinha "Mostrar retornados" continuam livres.');
 }
 
 /** Uma vez: recria a caixinha e liga a proteção. */
 function migrarProtecao() {
   const props = PropertiesService.getScriptProperties();
-  if (props.getProperty('MIGRACAO_PROTECAO') === 'feito') return;
+  if (props.getProperty('MIGRACAO_PROTECAO2') === 'feito') return;
   garantirCaixaRetornados(aba(ABAS.RET));
   protegerControles(planilha());
-  props.setProperty('MIGRACAO_PROTECAO', 'feito');
+  props.setProperty('MIGRACAO_PROTECAO2', 'feito');
 }
 
 /** Retiradas: quem está FORA em cima (mais recente primeiro); quem RETORNOU embaixo (retorno mais recente primeiro). */
