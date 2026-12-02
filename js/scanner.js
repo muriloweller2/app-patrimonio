@@ -31,13 +31,31 @@ function escolherArquivo(capturar) {
 }
 
 /** Imagem (foto/arquivo) → canvas de até LADO_FOTO + cantos encontrados (ou padrão). */
-async function prepararFoto(origem) {
+/**
+ * Cantos vistos no vídeo (o contorno verde que a pessoa viu) levados para a foto.
+ * A foto pode ter outro tamanho e mostrar um pouco mais que o vídeo (sensor 4:3 × vídeo 16:9 = vídeo é o miolo da foto).
+ */
+function cantosDoVideo(vivo, W, H) {
+  if (!vivo || (vivo.vw > vivo.vh) !== (W > H)) return null; // foto deitada e vídeo em pé (ou o contrário): não dá para confiar
+  const k = Math.min(W / vivo.vw, H / vivo.vh);
+  const ox = (W - vivo.vw * k) / 2, oy = (H - vivo.vh * k) / 2;
+  return vivo.cantos.map((p) => ({ x: ox + p.x * k, y: oy + p.y * k }));
+}
+
+async function prepararFoto(origem, vivo) {
   const bmp = await createImageBitmap(origem);
   const k = Math.min(1, LADO_FOTO / Math.max(bmp.width, bmp.height));
   const c = canvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close?.();
   const achados = acharCantos(c);
+  const doVideo = cantosDoVideo(vivo, c.width, c.height);
+  if (doVideo) {
+    // Vale o que a pessoa viu na tela; a detecção na foto só é usada se concordar com ele
+    const lado = Math.max(c.width, c.height);
+    const perto = achados && achados.every((p, i) => Math.hypot(p.x - doVideo[i].x, p.y - doVideo[i].y) < lado * 0.04);
+    return { foto: c, cantos: perto ? achados : doVideo, achou: true };
+  }
   return { foto: c, cantos: achados || cantosPadrao(c.width, c.height), achou: !!achados };
 }
 
@@ -204,11 +222,11 @@ export async function escanearDocumento() {
     }
 
     // Foto → ajuste dos cantos → página pronta
-    async function usar(origem, daCamera, automatico) {
+    async function usar(origem, daCamera, automatico, vivo) {
       if (!origem) return;
       pausado = true;
       try {
-        const { foto, cantos, achou } = await prepararFoto(origem);
+        const { foto, cantos, achou } = await prepararFoto(origem, vivo);
         if (daCamera && Math.max(foto.width, foto.height) < LADO_MINIMO) {
           toast('O celular entregou uma foto pequena por aqui. Para nota fiscal, use "Câmera do celular" (bem mais nítida).', 'aviso');
         }
@@ -230,6 +248,8 @@ export async function escanearDocumento() {
       const dica = $('[data-dica]');
       dica.textContent = 'Focando… segure parado';
       await esperarFoco();
+      // Guarda o contorno da folha que está na tela neste instante (é ele que vale para o recorte)
+      const vivo = ultimo.cantos && { cantos: ultimo.cantos.map((p) => ({ ...p })), vw: video.videoWidth, vh: video.videoHeight };
       dlg.classList.add('camera--clique');
       setTimeout(() => dlg.classList.remove('camera--clique'), 180);
       navigator.vibrate?.(40);
@@ -241,7 +261,7 @@ export async function escanearDocumento() {
       }
       dica.textContent = 'Enquadre a folha inteira, de cima';
       tirando = tirandoAgora = false;
-      usar(origem, true, automatico);
+      usar(origem, true, automatico, vivo);
     };
     $('[data-disparo]').onclick = disparar;
     $('[data-galeria]').onclick = async () => usar(await escolherArquivo());

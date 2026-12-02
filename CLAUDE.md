@@ -277,3 +277,5 @@ Ações: `ping`, `dados`, `incorporar {id,quando,data?,bem,fotos?,docs?}`, `alte
   **Etapa B — marcações** (`js/marcacoes.js`, botão **Marcar** no resultado): marca-texto (multiply, faixa de 1 linha se arrastar reto), retângulo, círculo, seta, texto
   (toque cria, arrastar move, toque edita), 5 cores (marca-texto e linhas lembram cores separadas), Fina/Média/Grossa, desfazer, limpar, pinça = zoom.
   Marcas em coordenadas do resultado, regravadas após trocar modo (`semMarcas`); girar/cantos apagam as marcas (com confirmação). Só sintaxe verificada. **Aguardando teste real.**
+- 2026-12-02f (SW v49): AUTO recortava parte errada do documento (detecção refeita na foto cheia ≠ contorno visto no vídeo). Agora `disparar` guarda os cantos do vídeo
+  no instante da foto (`vivo`) e `cantosDoVideo` leva para a foto (foto pode ser maior que o vídeo: vídeo = miolo centralizado); detecção na foto só vale se concordar (< 4%).
